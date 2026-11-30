@@ -2,7 +2,7 @@
 
 The automaton repository has no installed package entry at collection time in
 all environments, so insert the repo root onto ``sys.path``. This mirrors the
-``sys.path.insert`` pattern used by the ported abc_bench tests but centralizes
+``sys.path.insert`` pattern used by the ported abc_runner tests but centralizes
 it here so individual test modules stay clean.
 """
 

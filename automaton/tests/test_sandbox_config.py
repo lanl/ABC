@@ -24,7 +24,7 @@ from automaton.sandbox import Sandbox, DEFAULT_PROXY_API_KEY_ENV
 def _write_config(config_path: Path) -> None:
     """Write a minimal temp config consumed by AutomatonConfig.
 
-    Adapted from abc_bench/tests/test_runner_sandboxing.py, with the
+    Adapted from abc_runner/tests/test_runner_sandboxing.py, with the
     ``results_dir`` default removed (AutomatonConfig has no results_dir).
     """
     config_path.write_text(

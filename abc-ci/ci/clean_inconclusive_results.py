@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove inconclusive abc-bench results created during the current CI run."""
+"""Remove inconclusive abc-runner results created during the current CI run."""
 
 from __future__ import annotations
 

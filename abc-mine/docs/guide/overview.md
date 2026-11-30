@@ -28,7 +28,7 @@ git history
      │        pipeline builds the starting state (no agent)
      │        polarity re-checked on the shipped artifact
      ▼
-  ABC Bench tasks
+  ABC Runner tasks
 ```
 
 Each stage reduces volume and increases scrutiny. That ordering is the whole point:
@@ -101,7 +101,7 @@ enforced with a token budget rather than hoped for; see
 
 ## Stage 3 — `build`
 
-**Input:** the shortlist. **Output:** complete abc-bench task directories.
+**Input:** the shortlist. **Output:** complete abc-runner task directories.
 
 Each agent authors three artifacts: the task statement, the environment setup, and the
 hidden verifier. The fourth — the starting state — is built by the **pipeline**, not an

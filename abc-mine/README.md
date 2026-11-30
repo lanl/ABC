@@ -1,7 +1,7 @@
 # abc-mine
 
 Mine the git history of an **arbitrary codebase** for agentic-coding benchmarks
-and emit ready-to-run [ABC Bench](../abc-bench) tasks.
+and emit ready-to-run [ABC Runner](../abc-runner) tasks.
 
 Given a git repository and a container that can build and test it, three stages
 funnel commit history down to finished benchmarks:
@@ -9,7 +9,7 @@ funnel commit history down to finished benchmarks:
 ```text
 screen   every selected commit   ->  per-commit rubric summary      (parallel)
 rank     all viable summaries    ->  ranked shortlist               (one agent)
-build    each shortlisted commit ->  a complete abc-bench task      (parallel)
+build    each shortlisted commit ->  a complete abc-runner task      (parallel)
 ```
 
 Each stage increases scrutiny while reducing volume. Every agent runs inside your
@@ -44,7 +44,7 @@ on standard input. No OpenCode version is pinned by this snapshot: verify that
 your selected version supports these options using `opencode run --help` inside
 the image, and pin the version in your own container recipe. Toolchain preflight
 does not validate this agent invocation. See the sibling
-[OpenCode container template](../abc-bench/containers/harnesses/opencode.Dockerfile.jinja2)
+[OpenCode container template](../abc-runner/containers/harnesses/opencode.Dockerfile.jinja2)
 for an installation example, and install Python/PyYAML alongside it as needed.
 Permission bypass is intended only inside the isolated benchmark container.
 
@@ -55,7 +55,7 @@ standard library.
 
 ```bash
 pip install -e ../automaton      # the agent engine
-pip install -e ../abc-bench      # run and grade exported tasks
+pip install -e ../abc-runner      # run and grade exported tasks
 pip install -e .                 # abc-mine
 pip install -e '.[mpi]'          # optional: multi-node fan-out
 ```
@@ -121,7 +121,7 @@ abc-mine preflight --config mine.yaml --write-config
 abc-mine screen    --config mine.yaml --parallel local --workers 8
 abc-mine rank      --config mine.yaml
 abc-mine build     --config mine.yaml --parallel local --workers 4
-abc-mine export    --config mine.yaml --dest ../abc-bench
+abc-mine export    --config mine.yaml --dest ../abc-runner
 ```
 
 `abc-mine status --config mine.yaml` reports where a run stands at any

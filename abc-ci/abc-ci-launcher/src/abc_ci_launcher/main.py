@@ -112,7 +112,7 @@ def resolve_agent_list(agent_pattern: str, config_path: str | None, force: bool)
     """Resolve an agent pattern to a list of agent ids.
 
     Glob patterns (e.g. ``example-*``) are expanded against the available
-    agents from the abc-bench config.  Non-glob patterns are validated as
+    agents from the abc-runner config.  Non-glob patterns are validated as
     exact agent ids, honouring ``force`` to skip confirmation.
 
     Returns the list of agent ids, or ``None`` when validation failed.
@@ -201,7 +201,7 @@ def cmd_trigger(args: argparse.Namespace) -> int:
         if not validate_task(args.task, force=args.force):
             return 2
 
-    config_path = args.abc_bench_config if hasattr(args, "abc_bench_config") and args.abc_bench_config else None
+    config_path = args.abc_runner_config if hasattr(args, "abc_runner_config") and args.abc_runner_config else None
 
     agents = resolve_agent_list(selected_agent, config_path, force=args.force)
     if agents is None:
@@ -247,7 +247,7 @@ def cmd_trigger_group(args: argparse.Namespace) -> int:
         if not validate_task_group(args.task_group, force=args.force):
             return 2
 
-    config_path = args.abc_bench_config if hasattr(args, "abc_bench_config") and args.abc_bench_config else None
+    config_path = args.abc_runner_config if hasattr(args, "abc_runner_config") and args.abc_runner_config else None
 
     agents = resolve_agent_list(selected_agent, config_path, force=args.force)
     if agents is None:
@@ -291,8 +291,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     trigger_parser = subparsers.add_parser("trigger", help="trigger one benchmark pipeline")
     add_common_config_args(trigger_parser)
-    trigger_parser.add_argument("--task", required=True, help="abc-bench task id")
-    trigger_parser.add_argument("--agent", help="agent id or glob pattern (e.g. 'example-*') from ABC_BENCH_CONFIG")
+    trigger_parser.add_argument("--task", required=True, help="abc-runner task id")
+    trigger_parser.add_argument("--agent", help="agent id or glob pattern (e.g. 'example-*') from ABC_RUNNER_CONFIG")
     trigger_parser.add_argument("--timeout-seconds", type=positive_int, help="per-run timeout override")
     trigger_parser.add_argument("--run-group", help="logical group stored in CI metadata")
     trigger_parser.add_argument("--run-label", help="human-readable label stored in CI metadata")
@@ -300,14 +300,14 @@ def build_parser() -> argparse.ArgumentParser:
     trigger_parser.add_argument("--dry-run", action="store_true", help="print the request without triggering GitLab")
     trigger_parser.add_argument("--json", action="store_true", help="print JSON output")
     trigger_parser.add_argument("--force", action="store_true", help="skip validation and confirmation prompts")
-    trigger_parser.add_argument("--abc-bench-config", help="path to ABC_BENCH_CONFIG for agent validation (optional)")
+    trigger_parser.add_argument("--abc-runner-config", help="path to ABC_RUNNER_CONFIG for agent validation (optional)")
     add_batch_args(trigger_parser)
     trigger_parser.set_defaults(func=cmd_trigger)
 
     trigger_group_parser = subparsers.add_parser("trigger-group", help="trigger one task-group benchmark pipeline")
     add_common_config_args(trigger_group_parser)
-    trigger_group_parser.add_argument("--task-group", required=True, help="abc-bench task group id")
-    trigger_group_parser.add_argument("--agent", help="agent id or glob pattern (e.g. 'example-*') from ABC_BENCH_CONFIG")
+    trigger_group_parser.add_argument("--task-group", required=True, help="abc-runner task group id")
+    trigger_group_parser.add_argument("--agent", help="agent id or glob pattern (e.g. 'example-*') from ABC_RUNNER_CONFIG")
     trigger_group_parser.add_argument("--timeout-seconds", type=positive_int, help="per-run timeout override")
     trigger_group_parser.add_argument("--run-group", help="logical group stored in CI metadata")
     trigger_group_parser.add_argument("--run-label", help="human-readable label stored in CI metadata")
@@ -318,7 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
     trigger_group_parser.add_argument("--json", action="store_true", help="print JSON output")
     trigger_group_parser.add_argument("--force", action="store_true", help="skip validation and confirmation prompts")
     trigger_group_parser.add_argument(
-        "--abc-bench-config", help="path to ABC_BENCH_CONFIG for agent validation (optional)"
+        "--abc-runner-config", help="path to ABC_RUNNER_CONFIG for agent validation (optional)"
     )
     add_batch_args(trigger_group_parser)
     trigger_group_parser.set_defaults(func=cmd_trigger_group)

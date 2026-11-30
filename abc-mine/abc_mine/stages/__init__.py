@@ -5,7 +5,7 @@
 - :mod:`abc_mine.stages.rank` — collapse the viable summaries into a ranked
   shortlist using one decision-making agent.
 - :mod:`abc_mine.stages.build` — turn each shortlisted commit into a
-  complete abc-bench task, in parallel, with verifier polarity enforced.
+  complete abc-runner task, in parallel, with verifier polarity enforced.
 
 Each stage is independently resumable from its own durable on-disk artifacts, and
 each is invoked through the ``abc-mine`` CLI.

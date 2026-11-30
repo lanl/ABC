@@ -1,7 +1,7 @@
-"""Tests for automaton.proxy (ported from abc_bench/tests/test_model_proxy.py).
+"""Tests for automaton.proxy (ported from abc_runner/tests/test_model_proxy.py).
 
 The proxy code moved to ``automaton.proxy`` essentially verbatim. These tests
-adapt the import paths (``abc_bench.runner`` -> ``automaton.proxy``) and the
+adapt the import paths (``abc_runner.runner`` -> ``automaton.proxy``) and the
 monkeypatch targets, and keep the ``opencode_model`` field usage as-is (it is
 intentionally NOT renamed).
 """
@@ -29,7 +29,7 @@ def _registry() -> dict[str, dict[str, str]]:
             "base_url": "https://example.com/v1",
             "api_key": "key",
             "model": "provider/demo-model",
-            "opencode_model": "abc-bench-proxy/demo-model",
+            "opencode_model": "abc-runner-proxy/demo-model",
         }
     }
 
@@ -40,7 +40,7 @@ def _anthropic_registry() -> dict[str, dict[str, str]]:
             "base_url": "https://example.com/v1",
             "api_key": "key",
             "model": "provider/demo-model",
-            "opencode_model": "abc-bench-proxy/demo-model",
+            "opencode_model": "abc-runner-proxy/demo-model",
             "api": "anthropic_messages",
         }
     }
@@ -52,13 +52,13 @@ def _multi_registry() -> dict[str, dict[str, str]]:
             "base_url": "https://planner.example.com/v1",
             "api_key": "planner-key",
             "model": "provider/planner",
-            "opencode_model": "abc-bench-proxy/planner",
+            "opencode_model": "abc-runner-proxy/planner",
         },
         "builder": {
             "base_url": "https://builder.example.com/v1",
             "api_key": "builder-key",
             "model": "provider/builder",
-            "opencode_model": "abc-bench-proxy/builder",
+            "opencode_model": "abc-runner-proxy/builder",
         },
     }
 

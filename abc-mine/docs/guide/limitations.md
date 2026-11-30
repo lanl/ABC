@@ -105,7 +105,7 @@ are not interchangeable.
 
 You must also supply an image that already contains the toolchain. Nothing is
 injected at run time, for a specific reason: the emitted verifiers run under
-abc-bench at grading time, in an environment with even fewer host paths available.
+abc-runner at grading time, in an environment with even fewer host paths available.
 A toolchain that only exists because mining mounted it would produce verifiers that
 work during construction and fail in production.
 

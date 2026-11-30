@@ -11,8 +11,8 @@ abc-ci trigger-group --task-group group --agent 'example-*'
 
 Trigger options:
 
-- `--config PATH`: launcher config (default `~/.abc-bench/abc-ci/config.yaml`).
-- `--abc-bench-config PATH`: local benchmark config for agent validation.
+- `--config PATH`: launcher config (default `~/.abc-runner/abc-ci/config.yaml`).
+- `--abc-runner-config PATH`: local benchmark config for agent validation.
 - `--agent ID_OR_GLOB`: defaults to the launcher config's agent; a glob creates
   one pipeline per matching local agent.
 - `--timeout-seconds N`: per-run timeout override.

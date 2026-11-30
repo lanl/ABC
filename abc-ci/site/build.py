@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a simple agent-centric static site from archived abc-bench results."""
+"""Build a simple agent-centric static site from archived abc-runner results."""
 
 from __future__ import annotations
 
@@ -1437,7 +1437,7 @@ def generate_leaderboard_html(
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ABC-Bench Leaderboard</title>
+  <title>ABC-Runner Leaderboard</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="sort.js"></script>
   <script defer src="groups.js"></script>
@@ -1450,7 +1450,7 @@ def generate_leaderboard_html(
   <div class="page">
     <section class="report-frame">
       <header class="site-header">
-        <h1>ABC-Bench Leaderboard</h1>
+        <h1>ABC-Runner Leaderboard</h1>
         <nav class="header-nav">
           <a href="models.html">Models</a>
           <a href="docs/">Documentation</a>
@@ -1526,7 +1526,7 @@ def copy_static_assets(static_dir: Path, output_dir: Path) -> None:
 def main() -> int:
     script_dir = Path(__file__).parent
     repo_root = script_dir.parent
-    archive_dir = Path(os.environ.get("ABC_BENCH_ARCHIVE_DIR", repo_root / "test_archive"))
+    archive_dir = Path(os.environ.get("ABC_RUNNER_ARCHIVE_DIR", repo_root / "test_archive"))
     output_dir = Path(os.environ.get("SITE_OUTPUT_DIR", repo_root / "public"))
     output_dir.mkdir(parents=True, exist_ok=True)
 

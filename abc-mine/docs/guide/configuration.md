@@ -31,7 +31,7 @@ codebase:
   name: MyCode                    # required; used in prompts
   repo: ./my-code-src             # required; a COMPLETE git clone
   source_mount: /workspace/src    # in-container path; default /workspace/src
-  group_id: mycode                # abc-bench group id; default: slug of name
+  group_id: mycode                # abc-runner group id; default: slug of name
   group_description: ...          # written into the emitted group.yaml
 ```
 
@@ -110,7 +110,7 @@ constant is a bug.
 ### Scratch paths
 
 `build_dir` / `install_dir` must be **outside** `source_mount` and outside
-`/workspace`: at grading time abc-bench bind-mounts the task's code tree onto
+`/workspace`: at grading time abc-runner bind-mounts the task's code tree onto
 `/workspace`, hiding anything beneath it. `/tmp/...` is the safe choice.
 
 ---

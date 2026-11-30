@@ -9,49 +9,49 @@ from pathlib import Path
 import yaml
 
 
-def _import_abc_bench() -> tuple[object, object, object]:
-    """Import abc-bench config, task, and agent helpers or exit clearly."""
+def _import_abc_runner() -> tuple[object, object, object]:
+    """Import abc-runner config, task, and agent helpers or exit clearly."""
     try:
-        from abc_bench.config import Config
+        from abc_runner.config import Config
         from automaton import Agent
-        from abc_bench.task import Task
+        from abc_runner.task import Task
     except ImportError:
         print(
-            "ERROR: abc-bench must be installed locally to use abc-ci launcher validation.",
+            "ERROR: abc-runner must be installed locally to use abc-ci launcher validation.",
             file=sys.stderr,
         )
-        print("Install abc-bench and try again.", file=sys.stderr)
+        print("Install abc-runner and try again.", file=sys.stderr)
         raise SystemExit(2)
     return Config, Task, Agent
 
 
-def _abc_bench_resolver():
-    """Return a task-group resolver from installed abc-bench."""
-    Config, _, _ = _import_abc_bench()
+def _abc_runner_resolver():
+    """Return a task-group resolver from installed abc-runner."""
+    Config, _, _ = _import_abc_runner()
     return Config().group_resolver()
 
 
-def _abc_bench_config_path() -> Path:
-    """Return the installed abc-bench default config path."""
-    Config, _, _ = _import_abc_bench()
+def _abc_runner_config_path() -> Path:
+    """Return the installed abc-runner default config path."""
+    Config, _, _ = _import_abc_runner()
     return Config().config_path
 
 
 def get_available_tasks() -> list[str]:
-    """Return available canonical task refs from installed abc-bench."""
-    _, Task, _ = _import_abc_bench()
-    return Task.list_tasks(_abc_bench_resolver())
+    """Return available canonical task refs from installed abc-runner."""
+    _, Task, _ = _import_abc_runner()
+    return Task.list_tasks(_abc_runner_resolver())
 
 
 def get_available_task_groups() -> list[str]:
-    """Return available task groups from installed abc-bench."""
-    _, Task, _ = _import_abc_bench()
-    return Task.list_task_groups(_abc_bench_resolver())
+    """Return available task groups from installed abc-runner."""
+    _, Task, _ = _import_abc_runner()
+    return Task.list_task_groups(_abc_runner_resolver())
 
 
 def get_available_agents(config_path: str | None = None) -> list[str]:
-    """Return available agent ids from installed abc-bench config."""
-    Config, _, Agent = _import_abc_bench()
+    """Return available agent ids from installed abc-runner config."""
+    Config, _, Agent = _import_abc_runner()
     config = Config(config_path) if config_path is not None else Config()
     return Agent.list_agents(config)
 
@@ -63,7 +63,7 @@ def is_glob_pattern(value: str) -> bool:
 
 
 def resolve_agents(pattern: str, config_path: str | None = None) -> list[str]:
-    """Expand a glob pattern to matching agent ids from the abc-bench config.
+    """Expand a glob pattern to matching agent ids from the abc-runner config.
 
     Returns a sorted list of agent ids that match the given pattern.
     """
@@ -73,12 +73,12 @@ def resolve_agents(pattern: str, config_path: str | None = None) -> list[str]:
 
 
 def get_available_models(config_path: str | None = None) -> list[str]:
-    """Return available model ids from `ABC_BENCH_CONFIG`.
+    """Return available model ids from `ABC_RUNNER_CONFIG`.
 
     This remains useful for displaying underlying model references in tooling.
     """
     if config_path is None:
-        config_file = _abc_bench_config_path()
+        config_file = _abc_runner_config_path()
     else:
         config_file = Path(config_path).expanduser().resolve()
 
@@ -113,12 +113,12 @@ def confirm_or_exit(message: str) -> bool:
 
 def resolve_task_ref(task: str) -> str:
     """Resolve a short or canonical task id to a canonical group/task ref."""
-    _, Task, _ = _import_abc_bench()
+    _, Task, _ = _import_abc_runner()
 
     try:
-        resolved = Task(task, _abc_bench_resolver())
+        resolved = Task(task, _abc_runner_resolver())
     except FileNotFoundError:
-        print(f"WARNING: Task '{task}' not found in installed abc-bench", file=sys.stderr)
+        print(f"WARNING: Task '{task}' not found in installed abc-runner", file=sys.stderr)
         raise SystemExit(2)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -128,7 +128,7 @@ def resolve_task_ref(task: str) -> str:
 
 
 def validate_task(task: str, force: bool = False) -> bool:
-    """Validate a task id against installed abc-bench."""
+    """Validate a task id against installed abc-runner."""
     available_tasks = get_available_tasks()
 
     if task in available_tasks:
@@ -146,7 +146,7 @@ def validate_task(task: str, force: bool = False) -> bool:
     if force:
         return True
 
-    print(f"WARNING: Task '{task}' not found in installed abc-bench", file=sys.stderr)
+    print(f"WARNING: Task '{task}' not found in installed abc-runner", file=sys.stderr)
     print(f"Available tasks: {', '.join(available_tasks[:10])}", file=sys.stderr)
     if len(available_tasks) > 10:
         print(f"... and {len(available_tasks) - 10} more", file=sys.stderr)
@@ -155,7 +155,7 @@ def validate_task(task: str, force: bool = False) -> bool:
 
 
 def validate_task_group(task_group: str, force: bool = False) -> bool:
-    """Validate a task group id against installed abc-bench."""
+    """Validate a task group id against installed abc-runner."""
     available_groups = get_available_task_groups()
 
     if task_group in available_groups:
@@ -164,7 +164,7 @@ def validate_task_group(task_group: str, force: bool = False) -> bool:
     if force:
         return True
 
-    print(f"WARNING: Task group '{task_group}' not found in installed abc-bench", file=sys.stderr)
+    print(f"WARNING: Task group '{task_group}' not found in installed abc-runner", file=sys.stderr)
     print(f"Available task groups: {', '.join(available_groups)}", file=sys.stderr)
 
     return confirm_or_exit("Continue anyway?")
@@ -180,7 +180,7 @@ def validate_agent(agent: str, config_path: str | None = None, force: bool = Fal
     if force:
         return True
 
-    print(f"WARNING: Agent '{agent}' not found in installed abc-bench config", file=sys.stderr)
+    print(f"WARNING: Agent '{agent}' not found in installed abc-runner config", file=sys.stderr)
     print(f"Available agents: {', '.join(available_agents)}", file=sys.stderr)
 
     return confirm_or_exit("Continue anyway?")

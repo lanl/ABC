@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # OpenCode harness runner for the abc-mine benchmark-mining workflow.
 #
-# Adapted from abc-bench/harnesses/opencode/run_benchmark.sh. Same CLI:
+# Adapted from abc-runner/harnesses/opencode/run_benchmark.sh. Same CLI:
 #   --workspace --task-prompt --system-prompt --models-config --harness-config
 #   --output-dir --timeout-seconds --task-env
 #
-# Differences from the abc-bench harness:
+# Differences from the abc-runner harness:
 #   - The generated opencode.json permission block allows `bash` and `task`
 #     (subagents), so the agent can build/test the codebase and spawn research
 #     subagents. This is baked into the committed opencode.json template; this
 #     script preserves the template's permission block verbatim.
 #   - Proxy provider defaults are automaton's (`automaton-proxy` /
 #     `AUTOMATON_MODEL_PROXY_API_KEY`), since abc-mine uses the default
-#     Sandbox proxy settings rather than abc-bench's overrides.
+#     Sandbox proxy settings rather than abc-runner's overrides.
 
 set -euo pipefail
 

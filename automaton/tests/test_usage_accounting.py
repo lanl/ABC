@@ -1,7 +1,7 @@
-"""Tests for automaton.usage (ported from abc_bench/tests/test_usage_accounting.py).
+"""Tests for automaton.usage (ported from abc_runner/tests/test_usage_accounting.py).
 
-automaton.usage is a verbatim port of abc_bench.usage, so the only change is
-the import path: ``abc_bench.usage`` -> ``automaton.usage``.
+automaton.usage is a verbatim port of abc_runner.usage, so the only change is
+the import path: ``abc_runner.usage`` -> ``automaton.usage``.
 """
 
 from __future__ import annotations

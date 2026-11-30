@@ -12,8 +12,8 @@ abc-ci
 abc-ci doctor --no-token
 ```
 
-Install sibling `../automaton` and `../abc-bench` locally to resolve task refs
-and validate agent IDs. Edit `~/.abc-bench/abc-ci/config.yaml`:
+Install sibling `../automaton` and `../abc-runner` locally to resolve task refs
+and validate agent IDs. Edit `~/.abc-runner/abc-ci/config.yaml`:
 
 ```yaml
 gitlab:
@@ -37,9 +37,9 @@ abc-ci trigger-group --task-group smoke_test --agent 'example-*' --attempts 2
 
 `--agent` accepts a shell-style glob and starts a separate pipeline for each
 matched agent. Short task IDs are expanded to canonical `group/task` refs when
-unambiguous. Use `--abc-bench-config PATH` to select a local validation config;
+unambiguous. Use `--abc-runner-config PATH` to select a local validation config;
 `--config PATH` selects the launcher config. The runner has its own
-`ABC_BENCH_CONFIG` file, which must define matching agent IDs.
+`ABC_RUNNER_CONFIG` file, which must define matching agent IDs.
 
 Options include `--timeout-seconds`, `--run-group`, `--run-label`, `--attempts`,
 `--nodes`, `--dev`, `--force` (skip confirmation), `--dry-run`, and

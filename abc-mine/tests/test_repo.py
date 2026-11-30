@@ -573,7 +573,7 @@ def test_cutoff_workspace_head_is_exactly_the_cutoff(repo, tmp_path):
 
 
 def test_cutoff_workspace_git_is_a_real_directory(repo, tmp_path):
-    """``.git`` must be a real DIRECTORY, not a worktree pointer file. abc-bench
+    """``.git`` must be a real DIRECTORY, not a worktree pointer file. abc-runner
     copies the workspace verbatim at grading time, and a pointer file would
     dangle the moment it was copied."""
     path, shas = repo

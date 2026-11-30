@@ -1,5 +1,5 @@
 site_name: abc-mine
-site_description: Mine a git codebase for agentic-coding benchmarks and emit ABC Bench tasks
+site_description: Mine a git codebase for agentic-coding benchmarks and emit ABC Runner tasks
 site_url: https://lanl.github.io/ABC/abc-mine/
 repo_url: https://github.com/lanl/ABC
 repo_name: lanl/ABC

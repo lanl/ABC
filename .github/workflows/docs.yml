@@ -29,7 +29,7 @@ jobs:
       - name: Build component sites
         run: |
           mkdir -p _site
-          for component in automaton abc-bench abc-ci abc-mine; do
+          for component in automaton abc-runner abc-ci abc-mine; do
             (cd "$component" && mkdocs build --strict --site-dir "$GITHUB_WORKSPACE/_site/$component")
           done
           cp docs-index/index.html _site/index.html

@@ -19,12 +19,12 @@ not Git submodules:
 | Directory | Purpose | Python import / command |
 | --- | --- | --- |
 | [`automaton/`](automaton/README.md) | Reusable sandbox and model-proxy engine for autonomous coding agents | `automaton` (Python API) |
-| [`abc-bench/`](abc-bench/README.md) | Task discovery, container preparation, benchmark execution, and verification | `abc_bench` / `abc-bench` |
+| [`abc-runner/`](abc-runner/README.md) | Task discovery, container preparation, benchmark execution, and verification | `abc_runner` / `abc-runner` |
 | [`abc-ci/`](abc-ci/README.md) | GitLab launch tooling, CI orchestration, and static result reporting | `abc_ci_launcher` / `abc-ci` |
 | [`abc-mine/`](abc-mine/README.md) | Mine a repository's history, screen and rank candidate changes, and build benchmark tasks | `abc_mine` / `abc-mine` |
 
 Automaton is content-independent: callers supply harnesses, container templates,
-and tasks. ABC Bench supplies those inputs and verifies the resulting agent
+and tasks. ABC Runner supplies those inputs and verifies the resulting agent
 deliverables. ABC CI automates benchmark runs and reporting. ABC Mine uses
 Automaton to turn selected changes from another repository into benchmark tasks.
 
@@ -36,15 +36,15 @@ repository root:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ./automaton -e ./abc-bench -e ./abc-mine
+python -m pip install -e ./automaton -e ./abc-runner -e ./abc-mine
 python -m pip install -e ./abc-ci/abc-ci-launcher
 
-abc-bench --help
+abc-runner --help
 abc-mine --help
 abc-ci --help
 ```
 
-Install from this checkout: ABC Bench locates its harnesses, container templates,
+Install from this checkout: ABC Runner locates its harnesses, container templates,
 and task files in its source directory. Installing only a wheel does not supply
 that complete runtime layout. Automaton is installed separately from its sibling
 directory; there is no private submodule to fetch.
@@ -64,7 +64,7 @@ execution does not require MPI.
 
 ## Running benchmarks and mining tasks
 
-1. Follow the [benchmark quickstart](abc-bench/docs/user-guide/quickstart.md)
+1. Follow the [benchmark quickstart](abc-runner/docs/user-guide/quickstart.md)
    to configure providers, models, agents, and local data/results directories.
    The bundled smoke-test tasks demonstrate the task format.
 2. Supply API credentials through the environment variables named in your
@@ -72,7 +72,7 @@ execution does not require MPI.
    real values. For a private certificate authority, configure your own CA bundle.
 3. Prepare the required containers before running tasks. Agent harnesses and
    upstream API styles must agree; consult the
-   [harness interface](abc-bench/docs/reference/harness-interface.md).
+   [harness interface](abc-runner/docs/reference/harness-interface.md).
 4. For mining, provide a complete Git clone of the target codebase and a
    Charliecloud environment that can build and test it. Follow the
    [mining guide](abc-mine/README.md) for the screen, rank, and build stages.
@@ -97,7 +97,7 @@ modules with identical names do not collide:
 ```bash
 python -m pip install pytest requests tqdm numpy scipy Pillow
 python -m pytest automaton/tests
-python -m pytest abc-bench/tests
+python -m pytest abc-runner/tests
 python -m pytest abc-mine/tests
 python -m pytest abc-ci/abc-ci-launcher/tests
 python -m pytest abc-ci/tests

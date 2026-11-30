@@ -1,4 +1,4 @@
-"""BUILD — turn each shortlisted commit into a complete ABC Bench task.
+"""BUILD — turn each shortlisted commit into a complete ABC Runner task.
 
 One construction agent per shortlisted commit, in parallel. Each agent authors
 **three** artifacts:
@@ -82,7 +82,7 @@ OUT_BUILD_ENV = "build_env.sh"
 OUT_VERIFY = "verification/verify_solution.sh"
 
 #: In-container path at which the code tree is mounted during a Layer-2 check.
-#: Must match what abc-bench does at grading time, since the whole purpose of the
+#: Must match what abc-runner does at grading time, since the whole purpose of the
 #: re-check is to reproduce that environment faithfully.
 GRADING_WORKSPACE = Path("/workspace")
 
@@ -261,14 +261,14 @@ def remaining_agent_budget(
 
 
 def decide_verifier_result(output: str, returncode: int | None) -> str:
-    """Decide ``PASS``/``FAIL`` from verifier output, matching abc-bench exactly.
+    """Decide ``PASS``/``FAIL`` from verifier output, matching abc-runner exactly.
 
     The **last** line whose stripped content is exactly ``PASS`` or ``FAIL`` wins,
     and ``PASS`` additionally requires a zero exit status. Both halves matter: a
     script that prints ``PASS`` then dies in cleanup has not passed, and a bare
     successful exit with no status line is not a pass either.
 
-    This mirrors abc-bench's own logic deliberately. If the two disagreed, a task
+    This mirrors abc-runner's own logic deliberately. If the two disagreed, a task
     could satisfy this stage's polarity check and then be graded differently in
     production — the exact failure this check exists to prevent.
     """
@@ -304,7 +304,7 @@ def run_verifier_against_tree(
     Reproduces the grading environment faithfully, which is the entire point:
 
     - the code tree is bind-mounted at :data:`GRADING_WORKSPACE` and **is**
-      ``$ABC_BENCH_WORKSPACE``;
+      ``$ABC_RUNNER_WORKSPACE``;
     - the verifier is staged **outside** that mount, as the grader does;
     - nothing that existed for the agent's convenience during authoring is
       present.
@@ -345,8 +345,8 @@ def run_verifier_against_tree(
             ["bash", str(verifier_in)],
             cwd=GRADING_WORKSPACE,
             env_vars={
-                "ABC_BENCH_WORKSPACE": str(GRADING_WORKSPACE),
-                "ABC_BENCH_TASK_ENV": str(GRADING_WORKSPACE / "abc-bench-task-env"),
+                "ABC_RUNNER_WORKSPACE": str(GRADING_WORKSPACE),
+                "ABC_RUNNER_TASK_ENV": str(GRADING_WORKSPACE / "abc-runner-task-env"),
             },
             bind_mounts=[
                 BindMount(tree_copy, GRADING_WORKSPACE),
@@ -364,7 +364,7 @@ def run_verifier_against_tree(
 
 
 def write_group_yaml(cfg: MineConfig) -> Path:
-    """Write the abc-bench ``group.yaml`` for the emitted task group."""
+    """Write the abc-runner ``group.yaml`` for the emitted task group."""
     dest = group_dir(cfg)
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / "group.yaml"
@@ -648,7 +648,7 @@ def make_worker(
     log_root = cfg.build_dir / "logs"
 
     def worker(entry: dict[str, Any]) -> parallel.ItemResult:
-        """Construct one abc-bench task end to end."""
+        """Construct one abc-runner task end to end."""
         sha = entry["sha"]
         tid = task_id(entry.get("one_line", ""), sha)
         summary = summaries.get(sha)

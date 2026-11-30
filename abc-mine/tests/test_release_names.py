@@ -18,17 +18,17 @@ def test_cli_release_name(capsys):
 
 @pytest.mark.parametrize(
     ("options", "expected"),
-    [([], True), (["--abc-bench-root"], True), (["--raw"], False)],
+    [([], True), (["--abc-runner-root"], True), (["--raw"], False)],
 )
 def test_export_destination_mode(options, expected):
     args = cli.build_parser().parse_args(
-        ["export", "--config", "mine.yaml", "--dest", "../abc-bench", *options]
+        ["export", "--config", "mine.yaml", "--dest", "../abc-runner", *options]
     )
-    assert args.abc_bench_root is expected
+    assert args.abc_runner_root is expected
 
 
 @pytest.mark.parametrize("name", ["build_system.md", "build_task.md"])
 def test_build_templates_use_release_workspace_variable(name):
     template = resources.files("abc_mine").joinpath("templates", name).read_text()
-    assert "ABC_BENCH_WORKSPACE" in template
+    assert "ABC_RUNNER_WORKSPACE" in template
     assert "LANLBENCH" not in template

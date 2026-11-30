@@ -37,7 +37,7 @@ Nothing below `stages/` depends on anything above it.
 - [`repo.build_cutoff_workspace`](abc_mine.repo.md) — builds a benchmark's starting state and
   asserts it leaks no post-cutoff objects. The correctness keystone.
 - [`stages.build.decide_verifier_result`](abc_mine.stages.build.md) — the PASS/FAIL contract,
-  deliberately identical to abc-bench's own logic.
+  deliberately identical to abc-runner's own logic.
 - [`manifest.enforce`](abc_mine.manifest.md) — refuses to continue a run whose settings would
   make results incomparable.
 - [`prompts.load_pack`](abc_mine.prompts.md) — slot loading and the override gate.

@@ -24,7 +24,7 @@ else
     # Default to a local fixture archive; callers can select durable storage.
     DEFAULT_ARCHIVE_DIR="$REPO_ROOT/test_archive"
     # Support CI archive selection and the standalone builder variable.
-    ARCHIVE_DIR="${ABC_BENCH_RESULTS_DIR:-${ABC_BENCH_ARCHIVE_DIR:-$(cd "$DEFAULT_ARCHIVE_DIR" 2>/dev/null && pwd || echo "$DEFAULT_ARCHIVE_DIR")}}"
+    ARCHIVE_DIR="${ABC_RUNNER_RESULTS_DIR:-${ABC_RUNNER_ARCHIVE_DIR:-$(cd "$DEFAULT_ARCHIVE_DIR" 2>/dev/null && pwd || echo "$DEFAULT_ARCHIVE_DIR")}}"
 fi
 
 echo "=== abc-ci Local Site Builder ==="
@@ -41,7 +41,7 @@ fi
 
 # Build the site
 echo "Building site..."
-export ABC_BENCH_ARCHIVE_DIR="$ARCHIVE_DIR"
+export ABC_RUNNER_ARCHIVE_DIR="$ARCHIVE_DIR"
 export SITE_OUTPUT_DIR="$OUTPUT_DIR"
 
 python3 "$SCRIPT_DIR/build.py"

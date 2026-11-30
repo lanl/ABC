@@ -3,7 +3,7 @@
 Adapt this example to your site's partition, account, time limits, modules,
 and approved model endpoint.
 Charliecloud, the repository, container image, configuration, and run data must
-be accessible on every allocated node. Install `../automaton`, `../abc-bench`,
+be accessible on every allocated node. Install `../automaton`, `../abc-runner`,
 and this component into a shared Python environment; add `.[mpi]` for MPI runs.
 
 Run `abc-mine init` and `abc-mine preflight --write-config` with your configuration
@@ -50,4 +50,4 @@ pattern with `abc-mine build`. MPI ranking is useful for independent interleavin
 groups; single-context ranking uses one agent. Resume an interrupted stage with
 the same command and configuration; completed work is checkpointed. Inspect
 progress with `abc-mine status --config mine.yaml` and export verified tasks with
-`abc-mine export --config mine.yaml --dest ../abc-bench`.
+`abc-mine export --config mine.yaml --dest ../abc-runner`.

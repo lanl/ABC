@@ -8,11 +8,11 @@ GitLab YAML. See the repository `README.md` and `DEPLOYMENT.md` for an outline.
 
 | Variable | Purpose |
 | --- | --- |
-| `ABC_BENCH_CONFIG` | Runner-visible benchmark YAML containing requested agents. |
-| `ABC_BENCH_RESULTS_DIR` | Writable durable production archive root. |
-| `ABC_BENCH_RESULTS_DIR_DEV` | Separate root required for dev mode. |
+| `ABC_RUNNER_CONFIG` | Runner-visible benchmark YAML containing requested agents. |
+| `ABC_RUNNER_RESULTS_DIR` | Writable durable production archive root. |
+| `ABC_RUNNER_RESULTS_DIR_DEV` | Separate root required for dev mode. |
 
-Optional: `ABC_BENCH_WORK_DIR`, `ABC_BENCH_DEV_REF` (default `dev`),
+Optional: `ABC_RUNNER_WORK_DIR`, `ABC_RUNNER_DEV_REF` (default `dev`),
 `TASK_GROUP_SOURCE`, and `TASK_PATH`. Provider secrets must match the benchmark
 config's `api_key_env` names. The launcher's `ABC_CI_TRIGGER_TOKEN` is a client
 credential, not a model provider key.
@@ -26,10 +26,10 @@ resource and target authorization in the site pipeline/runner, not just locally.
 
 ## Runtime
 
-Run `bash ci/run_abc_bench.sh` from `abc-ci/` inside a site-granted allocation.
-The script installs `../automaton` and `../abc-bench` editable, validates imports,
+Run `bash ci/run_abc_runner.sh` from `abc-ci/` inside a site-granted allocation.
+The script installs `../automaton` and `../abc-runner` editable, validates imports,
 builds the selected runtime container, and invokes
-`python3 -m abc_bench.cli run-tasks` with explicit config and results root.
+`python3 -m abc_runner.cli run-tasks` with explicit config and results root.
 `NODES > 1` installs `automaton[mpi]` and uses `srun` with one rank per node;
 the site must provide compatible MPI and shared paths on all nodes. Single-node
 runs execute directly.
@@ -41,7 +41,7 @@ inconclusive. `ci/collect_artifacts.py` writes compact artifacts in
 GitLab artifacts even when benchmark execution fails.
 
 `ci/resolve_results_dir.sh` selects the dev archive when `DEV` is truthy or
-`CI_COMMIT_REF_NAME` equals `ABC_BENCH_DEV_REF`. Both execution and reporting
+`CI_COMMIT_REF_NAME` equals `ABC_RUNNER_DEV_REF`. Both execution and reporting
 consume this selection. Keep development and production roots distinct.
 
 ## Reports

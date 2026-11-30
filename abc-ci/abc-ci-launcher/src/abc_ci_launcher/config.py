@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 
-DEFAULT_CONFIG_DIR = Path.home() / ".abc-bench" / "abc-ci"
+DEFAULT_CONFIG_DIR = Path.home() / ".abc-runner" / "abc-ci"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.yaml"
 
 CONFIG_TEMPLATE = """# abc-ci-launcher configuration
@@ -24,7 +24,7 @@ gitlab:
   project_id: "TODO"
   ref: "main"
   # Branch used when triggering with --dev. Pipelines on this branch archive to
-  # ABC_BENCH_RESULTS_DIR_DEV and publish a separate Pages site.
+  # ABC_RUNNER_RESULTS_DIR_DEV and publish a separate Pages site.
   dev_ref: "dev"
   trigger_token_env: "ABC_CI_TRIGGER_TOKEN"
 

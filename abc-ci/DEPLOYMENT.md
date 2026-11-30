@@ -10,7 +10,7 @@ Make these source checkouts available on every allocated node:
 ```text
 workspace/
   abc-ci/
-  abc-bench/
+  abc-runner/
   automaton/
 ```
 
@@ -39,7 +39,7 @@ Slurm custom executors, not a universal GitLab setting. Validate how your runner
 expands variables and grants allocations; a shell runner may instead need a
 site-owned `sbatch --wait` wrapper.
 
-Run `ci/run_abc_bench.sh` **inside an existing allocation**. `NODES` defaults to
+Run `ci/run_abc_runner.sh` **inside an existing allocation**. `NODES` defaults to
 one and does not request an allocation itself. For `NODES > 1`, allocate at least
 that many nodes, provide compatible Slurm `srun` and MPI libraries on every node,
 and make Python, sources, configs, tasks, containers and archive storage visible
@@ -51,11 +51,11 @@ use MPI.
 
 | Variable | Purpose |
 | --- | --- |
-| `ABC_BENCH_CONFIG` | Required readable benchmark YAML path on the runner; define the requested agent and provider `api_key_env` names. Do not embed secrets. |
-| `ABC_BENCH_RESULTS_DIR` | Required writable durable results root for production. |
-| `ABC_BENCH_RESULTS_DIR_DEV` | Required when `DEV` is truthy or the branch matches `ABC_BENCH_DEV_REF`; use a distinct root. |
-| `ABC_BENCH_DEV_REF` | Development branch name, default `dev`. |
-| `ABC_BENCH_WORK_DIR` | Optional job-local scratch; default `.abc-ci-work/<pipeline>/<job>`. |
+| `ABC_RUNNER_CONFIG` | Required readable benchmark YAML path on the runner; define the requested agent and provider `api_key_env` names. Do not embed secrets. |
+| `ABC_RUNNER_RESULTS_DIR` | Required writable durable results root for production. |
+| `ABC_RUNNER_RESULTS_DIR_DEV` | Required when `DEV` is truthy or the branch matches `ABC_RUNNER_DEV_REF`; use a distinct root. |
+| `ABC_RUNNER_DEV_REF` | Development branch name, default `dev`. |
+| `ABC_RUNNER_WORK_DIR` | Optional job-local scratch; default `.abc-ci-work/<pipeline>/<job>`. |
 | `TASK_GROUP_SOURCE` | Optional directory, `.sqfs` image or `.tar.gz` task group to install. |
 | `TASK_PATH` | Optional benchmark task discovery path instead of installation. |
 | `ABC_CI_ARTIFACTS_DIR` | Used by artifact collection; the runner sets it to `api_artifacts/` in this checkout. |
@@ -67,7 +67,7 @@ and `DEV`. Limit allowed targets, node counts and timeouts in your pipeline or
 runner policy. Launcher validation is convenience, not an authorization boundary.
 
 The runner creates a runtime YAML copy, builds the selected harness/group
-container, and invokes `python3 -m abc_bench.cli run-tasks`. The explicit
+container, and invokes `python3 -m abc_runner.cli run-tasks`. The explicit
 `--results-dir` is the effective durable archive root, overriding the scratch
 default in the runtime YAML. Conclusive attempts are retained for resumability;
 current-job `HARNESS_ERROR` and `ENDPOINT_ERROR` results are cleaned so they can
@@ -78,7 +78,7 @@ directory convention.
 ## Authentication and secrets
 
 Set the launcher's GitLab URL, project ID, branch and token environment name in
-`~/.abc-bench/abc-ci/config.yaml`. Export `ABC_CI_TRIGGER_TOKEN` locally; never
+`~/.abc-runner/abc-ci/config.yaml`. Export `ABC_CI_TRIGGER_TOKEN` locally; never
 commit it. Prefer scoped, rotated credentials and protected branches/runners.
 Use masked/protected GitLab variables or an approved secrets manager for provider
 keys when possible. `abc-ci --help` documents the launcher; `--key-envs` on a

@@ -4,7 +4,7 @@ No agent, container, MPI, or network is involved anywhere in this file. What is
 covered are the deterministic decision functions whose *polarity* and
 *fail-closed* behaviour the correctness of the whole pipeline rests on:
 
-* :func:`build.decide_verifier_result` must agree with abc-bench exactly. If the
+* :func:`build.decide_verifier_result` must agree with abc-runner exactly. If the
   two disagreed, a task could satisfy this pipeline's polarity check and then be
   graded differently in production — the precise failure the check exists to
   prevent.
@@ -56,7 +56,7 @@ from abc_mine.stages import rank as K
 def test_decide_verifier_result(output, returncode, expected):
     """POLARITY CONTRACT, exhaustively. Both halves of the rule matter: the last
     exact status line wins, AND a PASS additionally requires a zero exit. A
-    verifier judged PASS here but FAIL by abc-bench (or vice versa) would make
+    verifier judged PASS here but FAIL by abc-runner (or vice versa) would make
     every polarity check meaningless."""
     assert B.decide_verifier_result(output, returncode) == expected
 
@@ -226,7 +226,7 @@ def _complete_task_dir(root):
 
 
 def test_validate_task_dir_lists_all_four_missing_components(tmp_path):
-    """All four components are required for a abc-bench task; reporting them all
+    """All four components are required for a abc-runner task; reporting them all
     at once beats one error per run attempt."""
     empty = tmp_path / "task"
     empty.mkdir()

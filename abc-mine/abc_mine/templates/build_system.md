@@ -1,6 +1,6 @@
 You are a **construction agent**. Your job is to turn one commit from
 **@@codebase_name@@** — already selected as a promising benchmark — into a
-complete, ready-to-run ABC Bench task.
+complete, ready-to-run ABC Runner task.
 
 @@slot:codebase_overview@@
 
@@ -129,9 +129,9 @@ solution will be graded by a **hidden check the solver cannot read**.
 `@@out_verify@@` must satisfy all of the following.
 
 1. **Deterministic.** The same tree always yields the same result.
-2. **Operates on `$ABC_BENCH_WORKSPACE`.** The grader sets this to the solving
+2. **Operates on `$ABC_RUNNER_WORKSPACE`.** The grader sets this to the solving
    agent's code tree. Never hard-code a path to the tree you authored against; read,
-   build, and test whatever `$ABC_BENCH_WORKSPACE` points at.
+   build, and test whatever `$ABC_RUNNER_WORKSPACE` points at.
 3. **Ends with a clear status.** The final line whose stripped content is exactly
    `PASS` or exactly `FAIL` decides the outcome, **and** the exit code must agree:
    `PASS` requires that line to be `PASS` *and* exit 0. Anything else is a failure.
@@ -150,7 +150,7 @@ solution will be graded by a **hidden check the solver cannot read**.
    present. Balance this against rule 5: resist *shortcuts*, never resist a
    *legitimately correct* alternative.
 7. **Self-contained.** At grading time the code tree is bind-mounted onto
-   `/workspace`, so `$ABC_BENCH_WORKSPACE` **is** `/workspace` — and that mount
+   `/workspace`, so `$ABC_RUNNER_WORKSPACE` **is** `/workspace` — and that mount
    **hides** anything the image had beneath it. Concretely:
    - Use the build and test commands exactly as given below; they are baked into
      the image and resolvable at grading time.
@@ -179,7 +179,7 @@ repeatedly and tells you more than a slow exhaustive one.
 Before finishing, prove your verifier discriminates, using the full-history tree:
 
 1. `git -C @@source_path@@ checkout @@sha@@` (post-change), run your verifier with
-   `ABC_BENCH_WORKSPACE=@@source_path@@` → it must print `PASS` and exit 0.
+   `ABC_RUNNER_WORKSPACE=@@source_path@@` → it must print `PASS` and exit 0.
 2. `git -C @@source_path@@ checkout @@parent@@` (pre-change), run it again → it
    must print `FAIL` (or exit non-zero).
 
@@ -189,7 +189,7 @@ This is checked again independently on the shipped artifact after you finish, in
 clean environment that provides **no** directory you may have relied on during
 authoring. A verifier that passes only because it can see your authoring
 directory will be rejected there. So validate the way the grader will: invoke it
-by absolute path, depend only on `$ABC_BENCH_WORKSPACE`, and use the commands
+by absolute path, depend only on `$ABC_RUNNER_WORKSPACE`, and use the commands
 above.
 
 ### The fairness self-check

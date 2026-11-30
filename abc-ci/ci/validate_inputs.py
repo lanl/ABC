@@ -40,7 +40,7 @@ def _dev_mode_active() -> bool:
 
     if os.environ.get("DEV", "").strip() in {"1", "true", "True", "TRUE", "yes", "Yes"}:
         return True
-    dev_ref = os.environ.get("ABC_BENCH_DEV_REF", "").strip() or "dev"
+    dev_ref = os.environ.get("ABC_RUNNER_DEV_REF", "").strip() or "dev"
     return os.environ.get("CI_COMMIT_REF_NAME", "").strip() == dev_ref
 
 
@@ -80,17 +80,17 @@ def main() -> int:
     if agent_value is not None:
         ok = validate_safe("AGENT", agent_value) and ok
 
-    config_value = require_env("ABC_BENCH_CONFIG")
+    config_value = require_env("ABC_RUNNER_CONFIG")
     ok = ok and config_value is not None
     if config_value:
         config_path = Path(config_value).expanduser()
         if not config_path.is_file():
-            error(f"ABC_BENCH_CONFIG does not point to a file: {config_path}")
+            error(f"ABC_RUNNER_CONFIG does not point to a file: {config_path}")
             ok = False
 
-    results_var = "ABC_BENCH_RESULTS_DIR"
+    results_var = "ABC_RUNNER_RESULTS_DIR"
     if _dev_mode_active():
-        results_var = "ABC_BENCH_RESULTS_DIR_DEV"
+        results_var = "ABC_RUNNER_RESULTS_DIR_DEV"
 
     results_value = require_env(results_var)
     ok = ok and results_value is not None

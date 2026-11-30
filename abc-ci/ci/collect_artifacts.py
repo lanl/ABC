@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect small GitLab artifacts from an abc-bench results archive."""
+"""Collect small GitLab artifacts from an abc-runner results archive."""
 
 from __future__ import annotations
 
@@ -106,12 +106,12 @@ def main() -> int:
         manifest = {
             "schema_version": 1,
             "status": "ERROR" if args.exit_code else "UNKNOWN",
-            "abc_bench_exit_code": args.exit_code,
+            "abc_runner_exit_code": args.exit_code,
             "metadata_found": False,
             "lingering_inconclusive_count": len(lingering_inconclusive),
         }
         write_json(artifacts_dir / "manifest.json", manifest)
-        print("No abc-bench metadata.json found for this run")
+        print("No abc-runner metadata.json found for this run")
         return 0
 
     result_dir = metadata_path.parent
@@ -162,7 +162,7 @@ def main() -> int:
         "agent_archive_dir": metadata.get("agent_archive_dir"),
         "status": metadata.get("status"),
         "total_cost": result_data.get("total_cost", metadata.get("usage", {}).get("totals", {}).get("total_cost", 0.0)),
-        "abc_bench_exit_code": args.exit_code,
+        "abc_runner_exit_code": args.exit_code,
         "lingering_inconclusive_count": len(lingering_inconclusive),
     }
     if batch_summary is not None:

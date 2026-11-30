@@ -1,5 +1,5 @@
 site_name: abc-ci Documentation
-site_description: GitLab CI, archival, reporting, and trigger client for abc-bench
+site_description: GitLab CI, archival, reporting, and trigger client for abc-runner
 site_url: https://lanl.github.io/ABC/abc-ci/
 repo_url: https://github.com/lanl/ABC
 repo_name: lanl/ABC

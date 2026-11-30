@@ -1,10 +1,10 @@
 # abc-ci Documentation
 
 **abc-ci** is the GitLab trigger, CI orchestration and reporting layer around
-**abc-bench**. The `abc-ci` launcher submits requests; `ci/` prepares runtime
+**abc-runner**. The `abc-ci` launcher submits requests; `ci/` prepares runtime
 configuration and executes benchmarks; `site/` builds static reports from results.
 
-Benchmark and agent execution come from sibling checkouts `../abc-bench` and
+Benchmark and agent execution come from sibling checkouts `../abc-runner` and
 `../automaton`, respectively.
 
 ## Start here

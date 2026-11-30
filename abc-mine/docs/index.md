@@ -1,7 +1,7 @@
 # abc-mine
 
 Mine the git history of an **arbitrary codebase** for agentic-coding benchmarks and
-emit ready-to-run ABC Bench tasks (the sibling `../abc-bench` component).
+emit ready-to-run ABC Runner tasks (the sibling `../abc-runner` component).
 
 Given a git repository and a container that can build and test it, three stages funnel
 commit history down to finished benchmarks:
@@ -9,7 +9,7 @@ commit history down to finished benchmarks:
 ```text
 screen   every selected commit   ->  per-commit rubric summary      (parallel)
 rank     all viable summaries    ->  ranked shortlist               (one agent)
-build    each shortlisted commit ->  a complete abc-bench task      (parallel)
+build    each shortlisted commit ->  a complete abc-runner task      (parallel)
 ```
 
 Each stage increases scrutiny while reducing volume. Every agent runs inside your
@@ -30,7 +30,7 @@ abc-mine preflight --config mine.yaml --write-config
 abc-mine screen    --config mine.yaml --parallel local --workers 8
 abc-mine rank      --config mine.yaml
 abc-mine build     --config mine.yaml --parallel local --workers 4
-abc-mine export    --config mine.yaml --dest ../abc-bench
+abc-mine export    --config mine.yaml --dest ../abc-runner
 ```
 
 ## Start with `preflight`

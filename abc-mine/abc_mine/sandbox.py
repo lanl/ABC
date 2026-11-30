@@ -52,7 +52,7 @@ from automaton.sandbox import BindMount, ExecutionResult, Sandbox
 from .config import MineConfig
 
 #: In-container root for the agent's own working area. Deliberately **not**
-#: ``/workspace``: many images (and abc-bench itself at grading time) attach
+#: ``/workspace``: many images (and abc-runner itself at grading time) attach
 #: meaning to ``/workspace``, and colliding with that is how nested-mount
 #: failures start. Keeping the harness's scratch area on its own path leaves
 #: ``/workspace`` free for the codebase.

@@ -9,7 +9,7 @@ non-agentic code against that deliverable.
 
 Automaton is **content-free**: it ships no concrete harnesses, container
 templates, or tasks. You supply those as inputs. This makes it reusable across
-projects — for example, [ABC Bench](../abc-bench/README.md)
+projects — for example, [ABC Runner](../abc-runner/README.md)
 uses Automaton to run benchmark agents and then verifies their deliverables.
 
 ## What it does
@@ -52,7 +52,7 @@ Requires Python 3.10+ and, for container operations, Charliecloud
 
 ## Status
 
-Automaton is a young, one-person project extracted from ABC Bench. The public
+Automaton is a young, one-person project extracted from ABC Runner. The public
 API surface is exported from the top-level `automaton` package.
 
 ## License

@@ -10,7 +10,7 @@ are retained.
 | Component | Distribution / command | Python import |
 | --- | --- | --- |
 | Agent engine | `automaton` (library only) | `automaton` |
-| Benchmark suite | `abc-bench` | `abc_bench` |
+| Benchmark suite | `abc-runner` | `abc_runner` |
 | Mining tools | `abc-mine` | `abc_mine` |
 | CI launcher | `abc-ci` command (see launcher packaging) | `abc_ci_launcher` |
 
@@ -49,7 +49,7 @@ The renamed source snapshot was checked with Python 3.14:
 | Component | Unit tests |
 | --- | --- |
 | Automaton | 110 passed, 1 skipped |
-| ABC Bench | 154 passed |
+| ABC Runner | 154 passed |
 | ABC Mine | 520 passed |
 | ABC CI (launcher and report renderer) | 29 passed |
 

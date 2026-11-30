@@ -1,4 +1,4 @@
-# Task: build an ABC Bench task from commit @@sha@@
+# Task: build an ABC Runner task from commit @@sha@@
 
 ## Commit information
 
@@ -70,14 +70,14 @@ essentially a no-op — do not invent work for it. Make it executable.
 
 ### 3. `@@out_verify@@` — the deterministic check
 
-A hidden verifier operating on `$ABC_BENCH_WORKSPACE`, ending in a `PASS`/`FAIL`
+A hidden verifier operating on `$ABC_RUNNER_WORKSPACE`, ending in a `PASS`/`FAIL`
 line with a matching exit code. Prefer a targeted build and a focused test. General
 shape:
 
 ```bash
 #!/bin/bash
 set -euo pipefail
-SRC="${ABC_BENCH_WORKSPACE:?ABC_BENCH_WORKSPACE not set}"
+SRC="${ABC_RUNNER_WORKSPACE:?ABC_RUNNER_WORKSPACE not set}"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/verify.XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 
@@ -88,7 +88,7 @@ echo PASS
 ```
 
 At grading time the code tree is bind-mounted onto `/workspace`, so
-`$ABC_BENCH_WORKSPACE` is `/workspace` and nothing the image placed beneath that
+`$ABC_RUNNER_WORKSPACE` is `/workspace` and nothing the image placed beneath that
 path is visible. Use the build and test commands as given, make your own scratch
 directories, and never reference the directory you are authoring into.
 

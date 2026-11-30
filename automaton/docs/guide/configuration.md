@@ -270,10 +270,10 @@ defaults:
 ## Subclassing AutomatonConfig
 
 Downstream projects may subclass `AutomatonConfig` to add their own settings.
-For example, ABC Bench subclasses it to add `data_dir` and `results_dir`:
+For example, ABC Runner subclasses it to add `data_dir` and `results_dir`:
 
 ```python
-class AbcBenchConfig(AutomatonConfig):
+class AbcRunnerConfig(AutomatonConfig):
     @property
     def data_dir(self) -> Path:
         return Path(self.data.get("data_dir", "."))

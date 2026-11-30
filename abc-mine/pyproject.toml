@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "abc-mine"
 version = "0.1.0"
-description = "Mine an arbitrary git codebase for agentic-coding benchmarks and emit ABC Bench tasks (screen / rank / build)."
+description = "Mine an arbitrary git codebase for agentic-coding benchmarks and emit ABC Runner tasks (screen / rank / build)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -15,7 +15,7 @@ authors = [
 # ``automaton`` provides the sandboxed agent-execution engine (Sandbox), the
 # loopback model proxy, and the MPI agent pool. It is expected to be installed
 # separately (editable is fine): the source lives at ../automaton. It is
-# intentionally NOT a version-pinned dependency here, matching how abc-bench
+# intentionally NOT a version-pinned dependency here, matching how abc-runner
 # treats it.
 dependencies = [
     "pyyaml>=6.0",

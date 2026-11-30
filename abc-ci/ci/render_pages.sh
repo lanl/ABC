@@ -1,17 +1,17 @@
 #!/bin/bash
 # render_pages.sh - Generate HTML pages for abc-ci
 #
-# Generate static HTML pages from the abc-bench results archive.
+# Generate static HTML pages from the abc-runner results archive.
 #
 # REQUIRED ENVIRONMENT VARIABLES:
-#   ABC_BENCH_RESULTS_DIR - Path to abc-bench results archive
+#   ABC_RUNNER_RESULTS_DIR - Path to abc-runner results archive
 #
 # OUTPUT:
 #   public/ directory with generated HTML pages
 
 set -euo pipefail
 
-echo "=== ABC-Bench Pages Generation ==="
+echo "=== ABC-Runner Pages Generation ==="
 echo ""
 
 # Get output directory from first argument or use default
@@ -23,23 +23,23 @@ if [[ ! "$OUTPUT_DIR" =~ ^/ ]]; then
 fi
 
 # Resolve the effective results archive (production vs dev). Sets
-# ABC_BENCH_EFFECTIVE_RESULTS_DIR based on the DEV variable or the dev branch.
+# ABC_RUNNER_EFFECTIVE_RESULTS_DIR based on the DEV variable or the dev branch.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=ci/resolve_results_dir.sh
 source "${SCRIPT_DIR}/resolve_results_dir.sh"
 
 # Verify results directory exists
-if [ -z "${ABC_BENCH_EFFECTIVE_RESULTS_DIR:-}" ]; then
+if [ -z "${ABC_RUNNER_EFFECTIVE_RESULTS_DIR:-}" ]; then
     echo "ERROR: could not resolve an effective results directory"
     exit 1
 fi
 
-if [ ! -d "${ABC_BENCH_EFFECTIVE_RESULTS_DIR}" ]; then
-    echo "ERROR: Results directory does not exist: ${ABC_BENCH_EFFECTIVE_RESULTS_DIR}"
+if [ ! -d "${ABC_RUNNER_EFFECTIVE_RESULTS_DIR}" ]; then
+    echo "ERROR: Results directory does not exist: ${ABC_RUNNER_EFFECTIVE_RESULTS_DIR}"
     exit 1
 fi
 
-echo "Results directory: ${ABC_BENCH_EFFECTIVE_RESULTS_DIR}"
+echo "Results directory: ${ABC_RUNNER_EFFECTIVE_RESULTS_DIR}"
 echo "Output directory: ${OUTPUT_DIR}"
 echo ""
 
@@ -48,7 +48,7 @@ rm -rf "${OUTPUT_DIR}"
 mkdir -p "${OUTPUT_DIR}"
 
 # Set environment variables for build script
-export ABC_BENCH_ARCHIVE_DIR="${ABC_BENCH_EFFECTIVE_RESULTS_DIR}"
+export ABC_RUNNER_ARCHIVE_DIR="${ABC_RUNNER_EFFECTIVE_RESULTS_DIR}"
 export SITE_OUTPUT_DIR="${OUTPUT_DIR}"
 
 # Run the build script

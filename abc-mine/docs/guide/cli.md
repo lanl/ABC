@@ -16,9 +16,9 @@ abc-mine <command> --help
 | `preflight` | Prove the container can build and test the codebase | — |
 | `screen` | Score every selected commit against the rubric | yes |
 | `rank` | Collapse viable summaries into a ranked shortlist | no (by design) |
-| `build` | Turn each shortlisted commit into a abc-bench task | yes |
+| `build` | Turn each shortlisted commit into a abc-runner task | yes |
 | `status` | Report where a run stands | — |
-| `export` | Copy verified tasks into a abc-bench checkout | — |
+| `export` | Copy verified tasks into a abc-runner checkout | — |
 | `prompts` | Inspect, scaffold, and render prompt customization | — |
 
 ## Conventions
@@ -49,7 +49,7 @@ tasks are still emitted and exportable.
 ```text
 usage: abc-mine [-h] [--version] <command> ...
 
-Mine a git codebase for agentic-coding benchmarks and emit ABC Bench tasks, in three stages: screen, rank, build.
+Mine a git codebase for agentic-coding benchmarks and emit ABC Runner tasks, in three stages: screen, rank, build.
 
 positional arguments:
   <command>
@@ -58,9 +58,9 @@ positional arguments:
                measure cost.
     screen     Score every selected commit against the rubric (parallel).
     rank       Collapse viable summaries into a ranked shortlist (one agent).
-    build      Turn each shortlisted commit into a abc-bench task (parallel).
+    build      Turn each shortlisted commit into a abc-runner task (parallel).
     status     Report where a run stands.
-    export     Copy successfully-built tasks into a abc-bench checkout.
+    export     Copy successfully-built tasks into a abc-runner checkout.
     prompts    Inspect, scaffold, and render prompt customization.
 
 options:
@@ -73,7 +73,7 @@ Typical run:
   abc-mine screen    --config mine.yaml --parallel local --workers 8
   abc-mine rank      --config mine.yaml
   abc-mine build     --config mine.yaml --parallel local --workers 4
-  abc-mine export    --config mine.yaml --dest ../abc-bench
+  abc-mine export    --config mine.yaml --dest ../abc-runner
 
 The model is configured entirely by environment variables:
   LLM_BASE_URL  LLM_MODEL  LLM_API  LLM_API_KEY
@@ -243,14 +243,14 @@ options:
 ## `export`
 
 ```text
-usage: abc-mine export [-h] --config PATH --dest DEST [--abc-bench-root]
+usage: abc-mine export [-h] --config PATH --dest DEST [--abc-runner-root]
                              [--raw] [--force]
 
 options:
   -h, --help        show this help message and exit
   --config PATH     Run configuration YAML.
-  --dest DEST       Destination: a abc-bench checkout, or any directory.
-  --abc-bench-root  Treat --dest as a abc-bench checkout and write to
+  --dest DEST       Destination: a abc-runner checkout, or any directory.
+  --abc-runner-root  Treat --dest as a abc-runner checkout and write to
                     <dest>/tasks/<group>/ (default).
   --raw             Treat --dest as a literal destination directory.
   --force           Overwrite tasks already present at the destination.

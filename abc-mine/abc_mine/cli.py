@@ -10,7 +10,7 @@ Subcommands, in the order a run uses them::
     build       turn each shortlisted commit into a task         (parallel)
     status      report where a run stands
     usage       report model usage, spend, and wall time per stage
-    export      copy emitted tasks into a abc-bench checkout
+    export      copy emitted tasks into a abc-runner checkout
     prompts     inspect, scaffold, and render prompt customization
 
 Every stage command loads the config, loads the prompt pack, resolves the model
@@ -428,7 +428,7 @@ def cmd_rank(args: argparse.Namespace) -> int:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    """Turn each shortlisted commit into a abc-bench task."""
+    """Turn each shortlisted commit into a abc-runner task."""
     cfg, pack, model = _prepare_stage(args, "build")
     _header(cfg, "build")
 
@@ -480,7 +480,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     if stats["ok"]:
         print()
-        print("Next:  abc-mine export --config <config> --dest <abc-bench-checkout>")
+        print("Next:  abc-mine export --config <config> --dest <abc-runner-checkout>")
     return 0 if not stats["failed"] else 1
 
 
@@ -702,7 +702,7 @@ def cmd_usage(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    """Copy emitted tasks into a abc-bench checkout."""
+    """Copy emitted tasks into a abc-runner checkout."""
     cfg, _ = _load(args)
     source = build_stage.group_dir(cfg)
     if not source.is_dir():
@@ -719,7 +719,7 @@ def cmd_export(args: argparse.Namespace) -> int:
         )
 
     dest_root = Path(args.dest).expanduser().resolve()
-    dest = dest_root / "tasks" / cfg.group_id if args.abc_bench_root else dest_root
+    dest = dest_root / "tasks" / cfg.group_id if args.abc_runner_root else dest_root
     dest.mkdir(parents=True, exist_ok=True)
 
     # Only verified-ok tasks are exported. A failed task's directory may exist and
@@ -754,7 +754,7 @@ def cmd_export(args: argparse.Namespace) -> int:
     print(f"  1. Provide a container template for the group, e.g.")
     print(f"       containers/task_groups/{cfg.group_id}.Dockerfile.jinja2")
     print(f"     It must supply the same toolchain the verifiers call.")
-    print(f"  2. Run:  abc-bench run {cfg.group_id}")
+    print(f"  2. Run:  abc-runner run {cfg.group_id}")
     return 0
 
 
@@ -973,7 +973,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="abc-mine",
         description=(
             "Mine a git codebase for agentic-coding benchmarks and emit "
-            "ABC Bench tasks, in three stages: screen, rank, build."
+            "ABC Runner tasks, in three stages: screen, rank, build."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -983,7 +983,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  abc-mine screen    --config mine.yaml --parallel local --workers 8\n"
             "  abc-mine rank      --config mine.yaml\n"
             "  abc-mine build     --config mine.yaml --parallel local --workers 4\n"
-            "  abc-mine export    --config mine.yaml --dest ../abc-bench\n"
+            "  abc-mine export    --config mine.yaml --dest ../abc-runner\n"
             "\n"
             "The model is configured entirely by environment variables:\n"
             "  LLM_BASE_URL  LLM_MODEL  LLM_API  LLM_API_KEY\n"
@@ -1053,7 +1053,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rank.set_defaults(func=cmd_rank)
 
     p_build = subparsers.add_parser(
-        "build", help="Turn each shortlisted commit into a abc-bench task (parallel)."
+        "build", help="Turn each shortlisted commit into a abc-runner task (parallel)."
     )
     _add_config(p_build)
     _add_execution(p_build)
@@ -1089,18 +1089,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_usage.set_defaults(func=cmd_usage)
 
     p_export = subparsers.add_parser(
-        "export", help="Copy successfully-built tasks into a abc-bench checkout."
+        "export", help="Copy successfully-built tasks into a abc-runner checkout."
     )
     _add_config(p_export)
     p_export.add_argument("--dest", required=True,
-                          help="Destination: a abc-bench checkout, or any directory.")
+                          help="Destination: a abc-runner checkout, or any directory.")
     p_export.add_argument(
-        "--abc-bench-root", action="store_true", default=True,
-        help="Treat --dest as a abc-bench checkout and write to "
+        "--abc-runner-root", action="store_true", default=True,
+        help="Treat --dest as a abc-runner checkout and write to "
              "<dest>/tasks/<group>/ (default).",
     )
     p_export.add_argument(
-        "--raw", dest="abc_bench_root", action="store_false",
+        "--raw", dest="abc_runner_root", action="store_false",
         help="Treat --dest as a literal destination directory.",
     )
     p_export.add_argument("--force", action="store_true",

@@ -81,7 +81,7 @@ def test_parser_accepts_dev_flag() -> None:
 def test_public_config_defaults(tmp_path: Path) -> None:
     path = init_config(tmp_path / "config.yaml")
     config = load_config(path)
-    assert DEFAULT_CONFIG_DIR == Path.home() / ".abc-bench" / "abc-ci"
+    assert DEFAULT_CONFIG_DIR == Path.home() / ".abc-runner" / "abc-ci"
     assert config.gitlab_base_url == "https://gitlab.example.org"
     assert config.trigger_token_env == "ABC_CI_TRIGGER_TOKEN"
     assert config.validate(require_token=False) == ["gitlab.project_id is required"]
@@ -91,8 +91,8 @@ def test_parser_uses_public_benchmark_config_option() -> None:
     parser = build_parser()
     assert parser.prog == "abc-ci"
     for command, target in [("trigger", "--task"), ("trigger-group", "--task-group")]:
-        args = parser.parse_args([command, target, "g/t", "--abc-bench-config", "example.yaml"])
-        assert args.abc_bench_config == "example.yaml"
+        args = parser.parse_args([command, target, "g/t", "--abc-runner-config", "example.yaml"])
+        assert args.abc_runner_config == "example.yaml"
 
 
 def test_dry_run_redacts_all_forwarded_credentials(tmp_path: Path, monkeypatch, capsys) -> None:

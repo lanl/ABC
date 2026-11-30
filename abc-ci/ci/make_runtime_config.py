@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a job-local abc-bench config with a scratch results directory."""
+"""Create a job-local abc-runner config with a scratch results directory."""
 
 from __future__ import annotations
 

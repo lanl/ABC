@@ -1,0 +1,3 @@
+id: smoke_test
+name: Smoke Test
+description: Small sanity-check benchmarks for ABC Runner infrastructure and basic agent behavior.

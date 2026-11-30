@@ -8,14 +8,14 @@ Automaton is an **engine**, not a benchmark. It runs an autonomous agent (a
 harness driving one or more models) inside a hardened Charliecloud container,
 and it also provides a generic path to run arbitrary non-agentic code in the
 same container. It does none of the content decisions itself — no tasks, no
-harnesses, no container templates. A caller (such as ABC Bench) supplies
+harnesses, no container templates. A caller (such as ABC Runner) supplies
 those as inputs and decides what a "deliverable" means and how to verify it.
 
 ## Architecture at a glance
 
 ```mermaid
 graph TB
-    Caller["Caller<br/>(e.g. ABC Bench)"]
+    Caller["Caller<br/>(e.g. ABC Runner)"]
     Sandbox["Sandbox<br/>(Charliecloud)"]
     Harness["Harness<br/>(agent script)"]
     Proxy["ModelProxy<br/>(loopback-only)"]
@@ -90,7 +90,7 @@ supply:
 - an `AutomatonConfig` naming providers, models, agents, and harnesses
 - staged workspace files, bind mounts, and run assets
 
-This makes Automaton reusable as the engine for projects like ABC Bench, and
+This makes Automaton reusable as the engine for projects like ABC Runner, and
 keeps it content-free as a standalone library.
 
 ## See also

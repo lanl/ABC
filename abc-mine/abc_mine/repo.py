@@ -484,7 +484,7 @@ def build_cutoff_workspace(
       from the workspace;
     - **no** configured remote, so later history cannot be fetched back;
     - a real ``.git`` **directory** — unlike a ``git worktree``, whose ``.git`` is
-      a pointer file that dangles once copied, which matters because abc-bench
+      a pointer file that dangles once copied, which matters because abc-runner
       copies the workspace verbatim.
 
     Every one of those properties is then *asserted* below rather than assumed.

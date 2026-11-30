@@ -1,14 +1,14 @@
 """abc-mine — mine a git codebase for agentic-coding benchmarks.
 
 A three-stage funnel that turns the commit history of an arbitrary git
-repository into ready-to-run ABC Bench
+repository into ready-to-run ABC Runner
 tasks:
 
 .. code-block:: text
 
     screen   every selected commit  ->  per-commit rubric summary   (parallel)
     rank     all viable summaries   ->  ranked shortlist            (one agent)
-    build    each shortlisted commit ->  a complete abc-bench task  (parallel)
+    build    each shortlisted commit ->  a complete abc-runner task  (parallel)
 
 Every agent runs inside a caller-supplied Charliecloud container, so it can read
 the real source tree and — when warranted — compile and test the codebase.

@@ -47,7 +47,7 @@ DEFAULT_CONTAINER_RUN_ROOT = Path("/automaton/run")
 DEFAULT_CONTAINER_WORKSPACE_ROOT = Path("/workspace")
 DEFAULT_SANDBOX_PROXY_PORT = 18080
 
-# Engine <-> harness contract defaults. abc_bench (or any caller) matches these
+# Engine <-> harness contract defaults. abc_runner (or any caller) matches these
 # in its harness run scripts. Configurable via Sandbox constructor.
 DEFAULT_PROXY_API_KEY_ENV = "AUTOMATON_MODEL_PROXY_API_KEY"
 DEFAULT_PROXY_API_KEY_VALUE = "automaton-proxy"

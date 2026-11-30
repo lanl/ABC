@@ -80,7 +80,7 @@ DEFAULT_SOURCE_MOUNT = "/workspace/src"
 
 #: Default in-container scratch build directory offered to the toolchain as
 #: ``{build}``. Deliberately outside the source mount and outside ``/workspace``:
-#: at grading time abc-bench bind-mounts the task's code tree onto
+#: at grading time abc-runner bind-mounts the task's code tree onto
 #: ``/workspace``, which would hide anything the image placed beneath it.
 DEFAULT_BUILD_DIR = "/tmp/abc-mine-build"
 
@@ -128,7 +128,7 @@ class CodebaseConfig:
     source_mount : str
         Absolute in-container path at which the checkout is presented to agents.
     group_id : str
-        abc-bench task-group id for emitted tasks. Defaults to a slug of
+        abc-runner task-group id for emitted tasks. Defaults to a slug of
         ``name``.
     group_description : str
         Description written into the emitted ``group.yaml``.
@@ -597,12 +597,12 @@ class MineConfig:
 
     @property
     def tasks_dir(self) -> Path:
-        """Emitted abc-bench task tree (``tasks/<group_id>/<task-id>/``)."""
+        """Emitted abc-runner task tree (``tasks/<group_id>/<task-id>/``)."""
         return self.build_dir / "tasks"
 
     @property
     def group_id(self) -> str:
-        """abc-bench task-group id, defaulting to a slug of the codebase name."""
+        """abc-runner task-group id, defaulting to a slug of the codebase name."""
         return self.codebase.group_id or slugify(self.codebase.name)
 
     def with_toolchain(self, **changes: Any) -> "MineConfig":

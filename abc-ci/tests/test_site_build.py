@@ -29,10 +29,10 @@ def test_build_empty_archive_with_public_catalog(tmp_path: Path, monkeypatch) ->
     archive = tmp_path / "archive"
     archive.mkdir()
     output = tmp_path / "new-output"
-    monkeypatch.setenv("ABC_BENCH_ARCHIVE_DIR", str(archive))
+    monkeypatch.setenv("ABC_RUNNER_ARCHIVE_DIR", str(archive))
     monkeypatch.setenv("SITE_OUTPUT_DIR", str(output))
     assert _MODULE.main() == 0
-    assert "ABC-Bench Leaderboard" in (output / "index.html").read_text()
+    assert "ABC-Runner Leaderboard" in (output / "index.html").read_text()
     assert (output / "models.html").is_file()
 
 
