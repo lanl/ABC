@@ -13,11 +13,15 @@
     a { color: #3f51b5; font-weight: 600; text-decoration: none; }
     a:hover { text-decoration: underline; }
     span { display: block; color: #555; }
+    .warning { border-left: 4px solid #ff1744; background: #ff17441a; padding: 0.5rem 1rem; border-radius: 0.2rem; }
+    .warning-title { font-weight: 700; margin: 0 0 0.25rem; }
+    .warning p { margin: 0.25rem 0; }
   </style>
 </head>
 <body>
   <h1>ABC</h1>
   <p class="lead">Agent Benchmarking with Charliecloud. <a href="https://github.com/lanl/ABC">Source on GitHub</a></p>
+  <div class="warning"><p class="warning-title">WARNING</p><p><strong>This documentation is almost entirely "vibe coded"; while a helpful resource for humans and agents to understand this codebase, it should not be considered a source of ground truth in the way documentation normally is, and the user is responsible for verifying that all instructions given here are safe.</strong></p></div>
   <ul>
     <li><a href="abc-bench/">ABC Bench</a><span>Task discovery, container preparation, benchmark execution, and verification</span></li>
     <li><a href="automaton/">Automaton</a><span>Sandbox and model-proxy engine for autonomous coding agents</span></li>

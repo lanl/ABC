@@ -92,3 +92,6 @@ markdown_extensions:
   - tables
 
 copyright: Copyright &copy; 2026 ABC Mine Contributors
+
+hooks:
+  - ../docs-shared/vibe_coded_warning.py

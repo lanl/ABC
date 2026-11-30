@@ -128,3 +128,6 @@ extra_css:
   - stylesheets/extra.css
 
 copyright: Copyright &copy; 2024-2026 ABC Bench Contributors
+
+hooks:
+  - ../docs-shared/vibe_coded_warning.py
