@@ -163,16 +163,23 @@ def run_serial(
     worker: Worker,
     *,
     on_result: Callable[[ItemResult, int, int], None] | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> BatchOutcome:
     """Run every item in this process, one at a time.
 
     The default backend, and the one to reach for when something is wrong: no
     process boundaries, no launcher, no MPI runtime, and exceptions surface where
     you can see them.
+
+    When ``stop_check`` is supplied and returns True, no further items are
+    started; the ones already run are returned and the rest are left pending for
+    a later resume. Opt-in — the default (``None``) runs the whole batch.
     """
     results: list[ItemResult] = []
     total = len(items)
     for index, item in enumerate(items):
+        if stop_check is not None and stop_check():
+            break
         result = _safe_call(worker, item, item_identity(item))
         results.append(result)
         if on_result:
@@ -207,6 +214,7 @@ def run_local(
     *,
     workers: int = 4,
     on_result: Callable[[ItemResult, int, int], None] | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> BatchOutcome:
     """Run items across a pool of worker processes on this node.
 
@@ -217,12 +225,16 @@ def run_local(
 
     Results are consumed as they complete (``imap_unordered``), so progress
     reporting reflects real completion rather than submission order.
+
+    When ``stop_check`` is supplied and returns True, the pool stops submitting
+    new items; items already dispatched are allowed to finish. Opt-in — the
+    default runs every item.
     """
     total = len(items)
     if total == 0:
         return BatchOutcome(results=[], is_primary=True)
     if workers <= 1:
-        return run_serial(items, worker, on_result=on_result)
+        return run_serial(items, worker, on_result=on_result, stop_check=stop_check)
 
     import multiprocessing as mp
 
@@ -235,11 +247,35 @@ def run_local(
     with ctx.Pool(
         processes=min(workers, total), initializer=_pool_init, initargs=(worker,)
     ) as pool:
-        for payload in pool.imap_unordered(_pool_call, list(items)):
-            result = ItemResult.from_dict(payload)
-            results.append(result)
-            if on_result:
-                on_result(result, len(results), total)
+        # apply_async + a bounded in-flight window lets a cooperative stop halt
+        # new submissions: items not yet submitted when the stop fires are never
+        # started. With no stop_check this still runs every item.
+        if stop_check is None:
+            for payload in pool.imap_unordered(_pool_call, list(items)):
+                result = ItemResult.from_dict(payload)
+                results.append(result)
+                if on_result:
+                    on_result(result, len(results), total)
+        else:
+            import collections
+
+            queued = collections.deque(items)
+            window = min(workers, total)
+            inflight = collections.deque()
+            # Prime a bounded window, then top it up as each finishes — but stop
+            # topping up once a stop is requested, so not-yet-submitted items are
+            # never started.
+            for _ in range(window):
+                if queued:
+                    inflight.append(pool.apply_async(_pool_call, (queued.popleft(),)))
+            while inflight:
+                payload = inflight.popleft().get()
+                result = ItemResult.from_dict(payload)
+                results.append(result)
+                if on_result:
+                    on_result(result, len(results), total)
+                if queued and not stop_check():
+                    inflight.append(pool.apply_async(_pool_call, (queued.popleft(),)))
 
     return BatchOutcome(results=results, is_primary=True)
 
@@ -299,6 +335,7 @@ def run_mpi(
     scratch_dir: str = "/var/tmp",
     run_id: str = "run",
     on_result: Callable[[ItemResult, int, int], None] | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> BatchOutcome:
     """Run items across MPI ranks via automaton's :class:`MPIAgentPool`.
 
@@ -336,7 +373,11 @@ def run_mpi(
     )
     try:
         pool = MPIAgentPool(
-            list(items), _runner, checkpoint_root=checkpoint_root, resume=False
+            list(items),
+            _runner,
+            checkpoint_root=checkpoint_root,
+            resume=False,
+            stop_check=stop_check,
         )
         job_results = pool.run()
     finally:
@@ -527,6 +568,7 @@ def run_batch(
     scratch_dir: str = "/var/tmp",
     run_id: str = "run",
     on_result: Callable[[ItemResult, int, int], None] | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> BatchOutcome:
     """Run a batch with the named backend.
 
@@ -568,13 +610,16 @@ def run_batch(
                 backend = "serial"
 
     if backend == "serial":
-        return run_serial(items, worker, on_result=on_result)
+        return run_serial(items, worker, on_result=on_result, stop_check=stop_check)
     if backend == "local":
-        return run_local(items, worker, workers=workers, on_result=on_result)
+        return run_local(
+            items, worker, workers=workers, on_result=on_result, stop_check=stop_check
+        )
     return run_mpi(
         items,
         worker,
         scratch_dir=scratch_dir,
         run_id=run_id,
         on_result=on_result,
+        stop_check=stop_check,
     )

@@ -1,5 +1,8 @@
 site_name: abc-mine
 site_description: Mine a git codebase for agentic-coding benchmarks and emit ABC Bench tasks
+site_url: https://lanl.github.io/ABC/abc-mine/
+repo_url: https://github.com/lanl/ABC
+repo_name: lanl/ABC
 
 theme:
   name: material
@@ -88,4 +91,4 @@ markdown_extensions:
   - def_list
   - tables
 
-copyright: Copyright &copy; 2026 LANL-Bench Contributors
+copyright: Copyright &copy; 2026 ABC Mine Contributors

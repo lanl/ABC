@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .. import parallel
+from .. import telemetry as telemetry_mod
 from ..config import MineConfig
 from ..prompts import PromptPack
 from . import rank as rank_stage
@@ -335,13 +336,8 @@ def _save_group(cfg: MineConfig, index: int, result: rank_stage.GroupResult) -> 
     tmp.replace(directory / GROUP_META)
 
 
-def _sum_usage(usages: Sequence[dict[str, Any]]) -> dict[str, int]:
-    totals: dict[str, int] = {}
-    for usage in usages:
-        for key, value in (usage or {}).items():
-            if isinstance(value, (int, float)):
-                totals[key] = totals.get(key, 0) + int(value)
-    return totals
+def _sum_usage(usages: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    return telemetry_mod.merge(usages)
 
 
 def _set_aside_state(cfg: MineConfig) -> None:

@@ -12,6 +12,7 @@ import io
 import json
 import socket
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # Ensure the repo root is on sys.path (also covered by conftest.py).
@@ -88,6 +89,10 @@ def test_model_proxy_retries_transport_failures_and_exhausts(monkeypatch, tmp_pa
     assert proxy.endpoint_exhausted is True
     assert proxy.last_error_kind == "endpoint_timeout"
     assert proxy.retry_count >= 1
+    assert proxy.usage_records
+    assert all(record["usage_status"] == "missing" for record in proxy.usage_records)
+    assert all(record["started_at"] and record["ended_at"] for record in proxy.usage_records)
+    assert all(record["duration_seconds"] >= 0.0 for record in proxy.usage_records)
 
 
 def test_model_proxy_logs_upstream_http_errors(monkeypatch, tmp_path: Path) -> None:
@@ -211,6 +216,85 @@ def test_model_proxy_does_not_flag_non_context_http_errors(monkeypatch, tmp_path
     assert proxy.last_error_kind == "upstream_http_error"
 
 
+def _budget_connection(status: int = 422, body: bytes = b'{"error": {"message": "Budget has been exceeded for this run"}}'):
+    class FakeResponse:
+        def __init__(self):
+            self.status = status
+            self.reason = "Unprocessable Entity"
+
+        def read(self):
+            return body
+
+        def getheaders(self):
+            return [("Content-Type", "application/json")]
+
+    class FakeConnection:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            return None
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            pass
+
+    return FakeConnection
+
+
+def test_model_proxy_budget_detection_is_opt_in(monkeypatch, tmp_path: Path) -> None:
+    """With no callback, a spent-budget 422 is passed through untouched."""
+    proxy = _UpstreamProxyCore(_registry(), tmp_path / "proxy.log", request_deadline_seconds=1.0)
+    monkeypatch.setattr("automaton.proxy.http.client.HTTPSConnection", _budget_connection())
+
+    response = proxy.forward(ProxyRequest("POST", "/chat/completions", {}, b"{}"))
+
+    assert response.status == 422
+    assert proxy.budget_exhausted is False
+    # Default classification is an ordinary upstream error, not a budget stop.
+    assert proxy.last_error_kind == "upstream_http_error"
+
+
+def test_model_proxy_budget_detection_fires_callback_once(monkeypatch, tmp_path: Path) -> None:
+    """With a callback, a spent-budget 422 fires it once and flags the proxy."""
+    calls: list[str] = []
+    proxy = _UpstreamProxyCore(
+        _registry(),
+        tmp_path / "proxy.log",
+        request_deadline_seconds=1.0,
+        budget_exhausted_callback=calls.append,
+    )
+    monkeypatch.setattr("automaton.proxy.http.client.HTTPSConnection", _budget_connection())
+
+    first = proxy.forward(ProxyRequest("POST", "/chat/completions", {}, b"{}"))
+    second = proxy.forward(ProxyRequest("POST", "/chat/completions", {}, b"{}"))
+
+    # The agent still sees the real upstream status both times.
+    assert first.status == 422 and second.status == 422
+    assert proxy.budget_exhausted is True
+    assert proxy.last_error_kind == "budget_exhausted"
+    # Fired exactly once despite two matching responses.
+    assert len(calls) == 1
+    assert "budget" in calls[0].lower()
+
+
+def test_model_proxy_budget_callback_exception_does_not_break_forward(monkeypatch, tmp_path: Path) -> None:
+    def boom(_detail: str) -> None:
+        raise RuntimeError("stop file write failed")
+
+    proxy = _UpstreamProxyCore(
+        _registry(), tmp_path / "proxy.log", request_deadline_seconds=1.0,
+        budget_exhausted_callback=boom,
+    )
+    monkeypatch.setattr("automaton.proxy.http.client.HTTPSConnection", _budget_connection())
+
+    response = proxy.forward(ProxyRequest("POST", "/chat/completions", {}, b"{}"))
+    assert response.status == 422
+    assert proxy.budget_exhausted is True
+
+
 def test_model_proxy_rewrites_configured_model_to_upstream_and_records_usage(monkeypatch, tmp_path: Path) -> None:
     log_file = tmp_path / "model_proxy.log"
     usage_records_file = tmp_path / "usage.jsonl"
@@ -276,6 +360,12 @@ def test_model_proxy_rewrites_configured_model_to_upstream_and_records_usage(mon
     assert proxy.usage_records[0]["duration_seconds"] >= 0.0
     assert "tokens_per_second" in proxy.usage_records[0]
     assert usage_records_file.read_text().strip()
+    started = datetime.fromisoformat(proxy.usage_records[0]["started_at"].replace("Z", "+00:00"))
+    ended = datetime.fromisoformat(proxy.usage_records[0]["ended_at"].replace("Z", "+00:00"))
+    assert started.tzinfo is not None
+    assert proxy.usage_records[0]["started_at"].endswith("Z")
+    assert started <= ended
+    assert json.loads(usage_records_file.read_text().splitlines()[0])["started_at"] == proxy.usage_records[0]["started_at"]
 
 
 def test_model_proxy_rewrite_preserves_streaming_fields() -> None:

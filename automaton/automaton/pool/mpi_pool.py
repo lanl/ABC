@@ -174,14 +174,29 @@ class MPIAgentPool(AgentPool):
                 results[result.job_id] = result
             checkpoint.append_manifest(self.checkpoint_root, result)
 
+        def next_index() -> "int | None":
+            """Pop the next job index, or None once a stop has been requested.
+
+            A cooperative stop drains the remaining queue so every subsequent
+            dispatch becomes a shutdown: workers currently running finish and
+            then wind down, and no not-yet-started job is launched. Opt-in — with
+            no stop check configured this is just ``queue_indices.pop(0)``.
+            """
+            if self._stop_requested():
+                queue_indices.clear()
+            if queue_indices:
+                return queue_indices.pop(0)
+            return None
+
         # Prime remote workers: each announces readiness, then gets one task or
         # an immediate shutdown if the queue is already empty.
         for _ in range(num_remote):
             status = MPI.Status()
             self.comm.recv(source=MPI.ANY_SOURCE, tag=MPI.ANY_TAG, status=status)
             worker = status.Get_source()
-            if queue_indices:
-                self.comm.send(queue_indices.pop(0), dest=worker, tag=_TAG_TASK)
+            index = next_index()
+            if index is not None:
+                self.comm.send(index, dest=worker, tag=_TAG_TASK)
                 active += 1
             else:
                 self.comm.send(_SHUTDOWN, dest=worker, tag=_TAG_TASK)
@@ -192,8 +207,9 @@ class MPIAgentPool(AgentPool):
         # worker blocked forever.
         local_busy = False
         local_shutdown_sent = False
-        if queue_indices:
-            local_tasks.put(queue_indices.pop(0))
+        first_local = next_index()
+        if first_local is not None:
+            local_tasks.put(first_local)
             local_busy = True
             active += 1
 
@@ -211,8 +227,9 @@ class MPIAgentPool(AgentPool):
                 if payload is not None:
                     record(payload)
                     active -= 1
-                    if queue_indices:
-                        local_tasks.put(queue_indices.pop(0))
+                    index = next_index()
+                    if index is not None:
+                        local_tasks.put(index)
                         active += 1
                     else:
                         local_tasks.put(_SHUTDOWN)
@@ -229,8 +246,9 @@ class MPIAgentPool(AgentPool):
                     payload = local_results.get()
                     record(payload)
                     active -= 1
-                    if queue_indices:
-                        local_tasks.put(queue_indices.pop(0))
+                    index = next_index()
+                    if index is not None:
+                        local_tasks.put(index)
                         active += 1
                     else:
                         local_tasks.put(_SHUTDOWN)
@@ -249,8 +267,9 @@ class MPIAgentPool(AgentPool):
                 worker = status.Get_source()
                 record(payload)
                 active -= 1
-                if queue_indices:
-                    self.comm.send(queue_indices.pop(0), dest=worker, tag=_TAG_TASK)
+                index = next_index()
+                if index is not None:
+                    self.comm.send(index, dest=worker, tag=_TAG_TASK)
                     active += 1
                 else:
                     self.comm.send(_SHUTDOWN, dest=worker, tag=_TAG_TASK)

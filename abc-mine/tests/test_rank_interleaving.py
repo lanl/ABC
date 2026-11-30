@@ -209,7 +209,7 @@ class FakeAgent:
         shortlist, error = K._validate_shortlist(raw, work_plan)
         assert shortlist is not None, error
         return K.GroupResult(shortlist=shortlist, rationale=f"why {work_plan.label}",
-                             usage={"input_tokens": 10}, seconds=1.0)
+                             usage={"input_tokens_standard": 10, "input_tokens": 10}, seconds=1.0)
 
 
 def _run(cfg, monkeypatch, agent, **kwargs):
@@ -231,7 +231,7 @@ def test_run_interleaves_groups_into_one_shortlist(tmp_path, monkeypatch):
         assert {e["group_rank"] for e in sel[2 * r:2 * r + 2]} == {r + 1}
     assert shortlist["method"]["name"] == "interleaving"
     assert shortlist["method"]["group_sizes"] == [5, 5]
-    assert shortlist["usage"] == {"input_tokens": 20}
+    assert shortlist["usage"]["input_tokens"] == 20
 
     on_disk = K.load_shortlist(cfg)
     assert on_disk["selected"] == sel

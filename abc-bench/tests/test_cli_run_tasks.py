@@ -36,6 +36,7 @@ def _args(**overrides):
         "no_harness_memory_limit": False,
         "no_clean_env": False,
         "no_sandbox_network": False,
+        "keep_workspace": False,
         "verbose": False,
         "task_dir": None,
     }

@@ -27,6 +27,12 @@ class SerialAgentPool(AgentPool):
     def run(self) -> list[JobResult]:
         results: dict[str, JobResult] = {r.job_id: r for r in self.completed_results()}
         for job in self.pending_jobs():
+            # Honor a cooperative stop: once requested, do not start any further
+            # jobs. Jobs already recorded stay; the remaining ones are simply
+            # left pending for a later resume. Opt-in — no stop check means this
+            # never triggers.
+            if self._stop_requested():
+                break
             result = self.execute_job(job)
             results[job.job_id] = result
             checkpoint.append_manifest(self.checkpoint_root, result)

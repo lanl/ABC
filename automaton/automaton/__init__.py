@@ -23,6 +23,7 @@ Public surface
   :class:`~automaton.pool.JobResult` (MPI implementation in
   :mod:`automaton.pool.mpi_pool`, requires the ``automaton[mpi]`` extra)
 - Exceptions: :class:`~automaton.sandbox.CommandRunFailed`,
+  :class:`~automaton.sandbox.MemoryCgroupUnavailable`,
   :class:`~automaton.proxy.EndpointRetryExhausted`
 """
 
@@ -34,7 +35,7 @@ from .container import ContainerLayout, ContainerManager, ContainerRef, Containe
 from .harness import Harness
 from .pool import AgentJob, AgentPool, JobResult, JobStatus, SerialAgentPool
 from .proxy import EndpointRetryExhausted, ModelProxy
-from .sandbox import BindMount, CommandRunFailed, ExecutionResult, Sandbox
+from .sandbox import BindMount, CommandRunFailed, ExecutionResult, MemoryCgroupUnavailable, Sandbox
 
 __all__ = [
     "Agent",
@@ -44,6 +45,7 @@ __all__ = [
     "AutomatonConfig",
     "BindMount",
     "CommandRunFailed",
+    "MemoryCgroupUnavailable",
     "ContainerInfo",
     "ContainerLayout",
     "ContainerManager",

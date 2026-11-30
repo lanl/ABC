@@ -44,6 +44,13 @@ DoneCheck = Callable[[AgentJob], bool]
 #: their own on-disk layout.
 CleanJob = Callable[[AgentJob], None]
 
+#: Signature of a stop predicate. Returns True once the pool should stop
+#: *dispatching new work*. In-flight jobs are allowed to finish (the caller's
+#: runner is responsible for reacting to the same stop); only not-yet-started
+#: jobs are skipped. Polled by schedulers between dispatches. Entirely opt-in:
+#: when no stop check is supplied the scheduler behaves exactly as before.
+StopCheck = Callable[[], bool]
+
 
 def _canonical_job_id(index: int, total: int) -> str:
     """Return a stable, zero-padded, filesystem-safe id for ``index``."""
@@ -82,6 +89,11 @@ class AgentPool(abc.ABC):
         If True (default), a :data:`DONE.json` marker is written on success by
         :meth:`execute_job`. Set False when the caller's own ``done_check``
         records completion elsewhere and the built-in marker is unwanted.
+    stop_check : StopCheck, optional
+        Predicate polled by the scheduler between dispatches. When it returns
+        True, no further *new* jobs are dispatched; jobs already running are
+        left to finish. Defaults to ``None`` (never stop), so a pool with no
+        stop check schedules exactly as before.
     """
 
     def __init__(
@@ -94,6 +106,7 @@ class AgentPool(abc.ABC):
         done_check: DoneCheck | None = None,
         clean_job: CleanJob | None = None,
         write_marker: bool = True,
+        stop_check: "StopCheck | None" = None,
     ):
         self.runner = runner
         self.checkpoint_root = Path(checkpoint_root)
@@ -101,6 +114,7 @@ class AgentPool(abc.ABC):
         self._done_check = done_check
         self._clean_job = clean_job
         self._write_marker = write_marker
+        self._stop_check = stop_check
 
         payloads = list(jobs)
         total = len(payloads)
@@ -140,6 +154,20 @@ class AgentPool(abc.ABC):
             self._clean_job(job)
         else:
             checkpoint.ensure_clean_job_dir(job.output_dir)
+
+    def _stop_requested(self) -> bool:
+        """Return True iff a stop was requested via the configured check.
+
+        Opt-in: with no ``stop_check`` configured this is always False, so the
+        scheduler never changes behaviour. A failing check is treated as "no
+        stop" rather than aborting the run on a buggy predicate.
+        """
+        if self._stop_check is None:
+            return False
+        try:
+            return bool(self._stop_check())
+        except Exception:  # noqa: BLE001 - a broken predicate must not kill the run
+            return False
 
     # -- checkpoint-aware selection ------------------------------------------
 

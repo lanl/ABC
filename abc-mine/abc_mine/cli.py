@@ -9,6 +9,7 @@ Subcommands, in the order a run uses them::
     rank        collapse viable summaries into a ranked shortlist (one agent)
     build       turn each shortlisted commit into a task         (parallel)
     status      report where a run stands
+    usage       report model usage, spend, and wall time per stage
     export      copy emitted tasks into a abc-bench checkout
     prompts     inspect, scaffold, and render prompt customization
 
@@ -34,6 +35,7 @@ from . import manifest as manifest_mod
 from . import preflight as preflight_mod
 from . import prompts as prompts_mod
 from . import repo as repo_mod
+from . import telemetry as telemetry_mod
 from .config import ConfigError, MineConfig
 from .manifest import ManifestError
 from .prompts import PromptError, PromptPack
@@ -62,6 +64,7 @@ def _collect_overrides(args: argparse.Namespace) -> dict[str, Any]:
         ("timeout", "execution.timeout_seconds"),
         ("scratch_dir", "execution.scratch_dir"),
         ("keep_logs", "execution.keep_logs"),
+        ("keep_telemetry", "execution.keep_telemetry"),
         ("run_id", "run.id"),
         ("data_root", "run.data_root"),
         ("rank_method", "rank.method"),
@@ -345,10 +348,7 @@ def cmd_screen(args: argparse.Namespace) -> int:
         print(f"  best score {stats['score_max']}, mean {stats['score_mean']}")
     usage = stats.get("usage") or {}
     if usage.get("requests"):
-        print(
-            f"  model usage: {usage['requests']} requests, "
-            f"{usage['input_tokens']:,} in / {usage['output_tokens']:,} out tokens"
-        )
+        print(f"  model usage: {telemetry_mod.describe(usage)}")
 
     failed = outcome.counts.get("failed", 0)
     if failed:
@@ -455,8 +455,21 @@ def cmd_build(args: argparse.Namespace) -> int:
     print(outcome.describe())
     stats = build_stage.summarize(cfg)
     print()
-    print(f"Emitted tasks: {stats['ok']} ok, {stats['failed']} failed")
+    emitted = f"Emitted tasks: {stats['ok']} ok, {stats['failed']} failed"
+    if stats["saved"]:
+        emitted += (
+            f", {stats['unfinished']} unfinished-saved, "
+            f"{stats['awaiting_check']} awaiting-check"
+        )
+    print(emitted)
     print(f"  group: {stats['group_dir']}")
+    if (stats.get("usage") or {}).get("requests"):
+        print(f"  model usage: {telemetry_mod.describe(stats['usage'])}")
+    if stats["saved"]:
+        print(
+            f"  {stats['saved']} task(s) were interrupted and saved; re-run build "
+            "to resume them."
+        )
 
     if stats["failures"]:
         print()
@@ -552,9 +565,25 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     build_stats = build_stage.summarize(cfg)
     if build_stats["tasks"]:
-        print(f"  build:      {build_stats['ok']} ok, {build_stats['failed']} failed")
+        line = f"  build:      {build_stats['ok']} ok, {build_stats['failed']} failed"
+        if build_stats["saved"]:
+            line += (
+                f", {build_stats['unfinished']} unfinished-saved, "
+                f"{build_stats['awaiting_check']} awaiting-check"
+            )
+        print(line)
+        if build_stats["saved"]:
+            print("                (saved states will be resumed on the next build run)")
     else:
         print("  build:      not run")
+
+    spend = _stage_usages(cfg)
+    if any(s["usage"].get("requests") for s in spend.values()):
+        print()
+        for stage, info in spend.items():
+            if info["usage"].get("requests"):
+                print(f"  {stage + ' usage:':<12}{telemetry_mod.describe(info['usage'])}")
+        print("                (details: abc-mine usage --config <config>)")
 
     print()
     if args.verbose:
@@ -578,6 +607,94 @@ def cmd_status(args: argparse.Namespace) -> int:
             if model:
                 print(f"    model={model} parallel={record.get('parallel', '?')}"
                       f" workers={record.get('workers', '?')}")
+    return 0
+
+
+# -- usage -------------------------------------------------------------------
+
+
+def _stage_usages(
+    cfg: MineConfig, pricing: dict[str, Any] | None = None, reprice: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Return each stage's spend: persisted telemetry, else the stage's records.
+
+    Needs no model credentials. With ``reprice`` every cost is recomputed from
+    the token totals at ``pricing`` (``None`` = unpriced).
+    """
+    screen_fallback = {
+        str(s.get("sha", ""))[: repo_mod.SHORT_SHA_LEN]: s.get("usage")
+        for s in screen_stage.load_summaries(cfg)
+    }
+    rank_fallback: dict[str, Any] = {}
+    if not telemetry_mod.load_runs(cfg.rank_dir):
+        try:
+            rank_fallback = {"shortlist": rank_stage.load_shortlist(cfg).get("usage")}
+        except rank_stage.RankError:
+            pass
+    build_stats = build_stage.summarize(cfg)
+    out = {
+        "screen": telemetry_mod.stage_usage(cfg.screen_dir, screen_fallback),
+        "rank": telemetry_mod.stage_usage(cfg.rank_dir, rank_fallback),
+        "build": {
+            "source": build_stats["usage_source"],
+            "items": build_stats["usage_items"],
+            "runs": build_stats["usage_runs"],
+            "usage": build_stats["usage"],
+        },
+    }
+    if reprice:
+        for info in out.values():
+            info["usage"] = telemetry_mod.reprice(info["usage"], pricing)
+    return out
+
+
+def cmd_usage(args: argparse.Namespace) -> int:
+    """Report model usage, spend, and wall time per stage."""
+    cfg, _ = _load(args)
+    pricing = None
+    if args.reprice:
+        try:
+            pricing = config_mod.llm_pricing()
+        except ConfigError as exc:
+            raise CliError(str(exc)) from exc
+    spend = _stage_usages(cfg, pricing, reprice=args.reprice)
+    total = telemetry_mod.merge(info["usage"] for info in spend.values())
+    if args.json:
+        print(json.dumps({"run": cfg.run_id, "stages": spend, "total": total},
+                         indent=2, sort_keys=True))
+        return 0
+
+    print("=" * 72)
+    print(f"Usage: {cfg.run_id}" + ("  (repriced at current LLM_PRICE_*)" if args.reprice else ""))
+    print("=" * 72)
+    for stage, info in list(spend.items()) + [("total", {"usage": total, "source": ""})]:
+        u = info["usage"]
+        print()
+        head = f"{stage}:"
+        if stage != "total":
+            head += f"  {info.get('items', 0)} item(s), {info.get('runs', 0)} run(s)"
+            head += f"  [source: {info.get('source') or 'none'}]"
+        print(head)
+        print(f"  requests:            {u.get('requests', 0):,}")
+        if u.get("requests_tokens_unknown"):
+            print(f"    of which {u['requests_tokens_unknown']:,} have no token counts "
+                  "(recorded before token logging was fixed)")
+        print(f"  input (standard):    {u.get('input_tokens_standard', 0):,}")
+        print(f"  input (cache read):  {u.get('input_tokens_cache_read', 0):,}")
+        print(f"  input (cache write): {u.get('input_tokens_cache_write', 0):,}")
+        print(f"  output:              {u.get('output_tokens', 0):,}")
+        print(f"  cost:                {telemetry_mod.format_cost(u.get('cost'))}")
+        print(f"  request seconds:     {float(u.get('request_seconds') or 0):,.1f}")
+        agent = u.get("agent_seconds")
+        print(f"  agent wall seconds:  "
+              + ("unknown" if agent is None else f"{float(agent):,.1f}"))
+        tools = telemetry_mod.top_tools(u, args.top)
+        if tools:
+            print("  top tools by seconds:")
+            for name, slot in tools:
+                print(f"    {name:<16} {float(slot.get('seconds') or 0):>10,.1f}s  "
+                      f"{slot.get('count', 0)} call(s)"
+                      + (f", {slot['errors']} error(s)" if slot.get("errors") else ""))
     return 0
 
 
@@ -832,6 +949,10 @@ def _add_execution(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--keep-logs", dest="keep_logs",
                        choices=("none", "failed", "all"),
                        help="Agent transcript retention (default: failed).")
+    group.add_argument("--keep-telemetry", dest="keep_telemetry",
+                       action=argparse.BooleanOptionalAction, default=None,
+                       help="Keep per-run usage, spend, and tool timing telemetry, "
+                            "independent of --keep-logs (default: on).")
     group.add_argument("--run-id", dest="run_id", help="Override run.id.")
     group.add_argument("--data-root", dest="data_root", help="Override run.data_root.")
     group.add_argument(
@@ -866,6 +987,9 @@ def build_parser() -> argparse.ArgumentParser:
             "\n"
             "The model is configured entirely by environment variables:\n"
             "  LLM_BASE_URL  LLM_MODEL  LLM_API  LLM_API_KEY\n"
+            "Optional pricing (USD per 1M tokens; all four or none):\n"
+            "  LLM_PRICE_INPUT_PER_1M  LLM_PRICE_CACHE_READ_PER_1M\n"
+            "  LLM_PRICE_CACHE_WRITE_PER_1M  LLM_PRICE_OUTPUT_PER_1M\n"
         ),
     )
     parser.add_argument("--version", action="version", version=f"abc-mine {__version__}")
@@ -951,6 +1075,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("-v", "--verbose", action="store_true",
                           help="Also show the stage invocation history.")
     p_status.set_defaults(func=cmd_status)
+
+    p_usage = subparsers.add_parser(
+        "usage", help="Report model usage, spend, and wall time per stage."
+    )
+    _add_config(p_usage)
+    p_usage.add_argument("--json", action="store_true", help="Print JSON.")
+    p_usage.add_argument("--reprice", action="store_true",
+                         help="Recompute costs from the current LLM_PRICE_* "
+                              "variables instead of showing the recorded cost.")
+    p_usage.add_argument("--top", type=int, default=5, metavar="N",
+                         help="Tools to list per stage (default: 5).")
+    p_usage.set_defaults(func=cmd_usage)
 
     p_export = subparsers.add_parser(
         "export", help="Copy successfully-built tasks into a abc-bench checkout."

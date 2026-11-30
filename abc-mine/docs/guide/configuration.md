@@ -169,6 +169,7 @@ execution:
   timeout_seconds: 3600     # per agent; null for none
   scratch_dir: /var/tmp     # node-local, NOT shared storage
   keep_logs: failed         # none | failed | all
+  keep_telemetry: true      # usage/spend/tool timing for every agent run
   sandboxed: true           # loopback model proxy + network isolation
 ```
 
@@ -178,6 +179,18 @@ with a warning rather than crashing.
 
 `max_attempts` bounds retries across resumes. `keep_logs: failed` keeps what you need
 to diagnose failures without hoarding successful transcripts.
+
+`keep_telemetry` is independent of `keep_logs`: with it on (the default) every agent
+run, successful or not, leaves a small record of its model usage, spend, and tool
+timing at `<stage>/telemetry/<item>/<run>/` (`summary.json`, the raw proxy
+`usage.jsonl`, normalized `requests.jsonl`, and per-tool-call `tools.jsonl`), where
+`<stage>` is `screen`, `rank`, or `build`. Screen items are commit short SHAs; rank
+items are the run id (single context) or `group-N` (interleaving); build items are
+task ids, with one run per agent segment (`segNN-…`). `abc-mine usage` reads
+these. Turning it off (`--no-keep-telemetry`) keeps only the totals already stored in
+summaries, the shortlist, and the build manifest, which miss runs whose outcome was
+never recorded. Like the other execution settings it can change mid-run with only a
+drift warning.
 
 ---
 
@@ -270,13 +283,23 @@ serialized into a manifest.
 | `LLM_API_KEY` | yes | Credential; never recorded |
 | `LLM_API` | no | `chat_completions` (default), `responses`, or `anthropic_messages` |
 | `LBM_SCRATCH_DIR` | no | Overrides `execution.scratch_dir` |
+| `LLM_PRICE_INPUT_PER_1M` | no | USD per 1M uncached input tokens |
+| `LLM_PRICE_CACHE_READ_PER_1M` | no | USD per 1M cache-read input tokens |
+| `LLM_PRICE_CACHE_WRITE_PER_1M` | no | USD per 1M cache-write input tokens |
+| `LLM_PRICE_OUTPUT_PER_1M` | no | USD per 1M output tokens |
+
+Set all four `LLM_PRICE_*` variables or none; a partial set is an error. Without them
+usage is still recorded but reported as `unpriced` (never `$0`), and
+`abc-mine usage --reprice` can price it later. Prices are recorded in the
+manifest for provenance but never block a resume.
 
 ---
 
 ## CLI overrides
 
 Common execution settings have flags: `--parallel`, `--workers`, `--max-attempts`,
-`--timeout`, `--scratch-dir`, `--keep-logs`, `--run-id`, `--data-root`.
+`--timeout`, `--scratch-dir`, `--keep-logs`, `--keep-telemetry`/`--no-keep-telemetry`,
+`--run-id`, `--data-root`.
 
 They win over the file but are folded into the same fingerprint the manifest locks, so
 an override is visible to drift detection rather than being an invisible

@@ -370,7 +370,7 @@ results/
         <run>/
 ```
 
-Each run directory contains the staged workspace, harness output, verification
+Each run directory contains the workspace delta (compressed result format), harness output, verification
 artifacts, and machine-readable result metadata.
 
 ## Important Runtime Facts

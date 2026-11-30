@@ -393,23 +393,27 @@ def worktree(repo: Path, sha: str, dest: Path, *, detach: bool = True) -> Iterat
     Stale registrations at ``dest`` are cleared first, and cleanup is best-effort
     on the way out — an agent may well leave build products behind, and that must
     not fail the job that just succeeded.
+
+    The worktree is created locked. ``dest`` is usually node-local scratch, so
+    on a multi-node job another node's ``git worktree prune`` cannot see it and
+    would delete its registration mid-run; prune never touches locked entries.
     """
     repo, dest = Path(repo), Path(dest)
 
     if dest.exists():
-        _quiet(repo, "worktree", "remove", "--force", str(dest))
+        _quiet(repo, "worktree", "remove", "--force", "--force", str(dest))
         subprocess.run(["rm", "-rf", str(dest)], check=False)
     _quiet(repo, "worktree", "prune")
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    args = ["worktree", "add"]
+    args = ["worktree", "add", "--lock"]
     if detach:
         args.append("--detach")
     git(repo, *args, str(dest), sha)
     try:
         yield dest
     finally:
-        _quiet(repo, "worktree", "remove", "--force", str(dest))
+        _quiet(repo, "worktree", "remove", "--force", "--force", str(dest))
         if dest.exists():
             subprocess.run(["rm", "-rf", str(dest)], check=False)
         _quiet(repo, "worktree", "prune")

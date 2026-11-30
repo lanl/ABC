@@ -18,7 +18,9 @@ results/
     <task-group>/
       <task-id>/
         <timestamp>_<agent>_<task-id>/
-          workspace/
+          workspace_delta.json
+          workspace_delta.tar.gz
+          workspace.diff
           harness_output/
           verification/
           build_env.log
@@ -38,10 +40,68 @@ results/
 - `result.json`: top-level benchmark outcome
 - `metadata.json`: expanded run metadata and file locations
 - `usage.json`: aggregated token and cost accounting, including prompt-cache reads and writes when reported
-- `workspace/solution.py`: the agent's implementation
+- `workspace.diff`: what the agent changed (see [Workspace Storage](#workspace-storage-compressed-and-expanded-formats))
 - `harness_output/ch-run.log`: container process output
 - `harness_output/model_proxy.log`: proxied API traffic and upstream errors
 - `verify.log`: verification output
+
+## Workspace Storage: Compressed and Expanded Formats
+
+By default runs are stored in the *compressed* format: the agent's final
+workspace is not kept in full. When a run finishes, ABC Bench compares it with
+the task's starting workspace and keeps only the difference, then deletes
+`workspace/`. A large task workspace (a Truchas
+checkout is about 290 MB) usually shrinks to a few hundred KB per run.
+
+- `workspace_delta.json`: names the task (`task_ref`) and records a tree digest
+  of the task's starting workspace (`base.tree_digest`) and of the agent's final
+  workspace (`result.tree_digest`), plus the added, modified, and deleted paths.
+- `workspace_delta.tar.gz`: every added or modified file, symlink, and
+  directory exactly as the agent left it, including changes under `.git/`.
+- `workspace.diff`: a unified diff of text changes outside `.git/`, for reading.
+  Binary and very large files are listed but not diffed.
+
+`metadata.json` records `"result_format": "compressed"` and a
+`workspace_delta` summary. If the delta cannot be written and verified, the run
+fails with an error and records no result.
+
+Runs that keep a full `workspace/` are in the *expanded* format
+(`"result_format": "expanded"`): runs made with `--keep-workspace`, and runs
+recorded before the compressed format existed (which have no `result_format`
+field).
+
+### Restoring a Workspace
+
+Restoring needs the full benchmark task, since the delta only holds what the
+agent changed:
+
+```bash
+abc-bench restore-workspace <run-dir> --dest /tmp/restored-workspace
+```
+
+The task named in `workspace_delta.json` must be installed (or found with
+`--task-dir`). Its workspace must match the recorded base digest, so restoring
+against a different version of the task fails instead of producing a different
+tree. The restored tree is checked against the recorded result digest. Use
+`--group-map OLD=NEW` if the task group has since been installed under another
+name.
+
+### Compressing Expanded Results
+
+`compress-results` compresses expanded runs in place:
+
+```bash
+abc-bench compress-results results/ --dry-run
+abc-bench compress-results results/ --group-map truchas=truchas-old --jobs 0
+```
+
+Each run is diffed against the task's *current* workspace, so compression is
+exact even if the task has changed since the run (the delta is just larger).
+The delta is verified against the full workspace before `workspace/` is
+deleted. Every run's task must be installed, or the command fails before
+compressing anything. Otherwise it stops at the first run it cannot compress and
+leaves that run expanded. `--jobs N` compresses N runs at once (`--jobs 0` uses
+all available CPUs), which is worth doing on a compute node for a large archive.
 
 ## `result.json`
 
@@ -120,7 +180,8 @@ provider includes usage information in SSE events.
 ## `metadata.json`
 
 `metadata.json` includes the same core identifiers plus elapsed time, failure
-phase, paths for workspace and logs, and host-machine metadata.
+phase, the result format and workspace delta summary, paths for logs, and
+host-machine metadata.
 
 This is usually the best file for automation or postprocessing.
 
@@ -136,7 +197,15 @@ This is usually the best file for automation or postprocessing.
   response within the 15-minute total deadline
 - `HARNESS_ERROR`: the benchmark failed before verification while building the
   task environment or while the model was working inside the harness/runtime
-  stack
+  stack. With `memory_cgroup` enabled, a run whose harness dies, or whose
+  verifier fails, after the kernel OOM-killed processes at the run's memory cap
+  records `failure_phase: "memory_limit"`. Like every `HARNESS_ERROR`, it is
+  inconclusive and is re-run when the batch resumes.
+
+With `memory_cgroup` enabled, `metadata.json` also has a `memory` block: the cap
+(`limit_bytes`) and OOM-kill counts for `build_env.sh`, the harness, and
+verification. A nonzero `harness_oom_kills` on a graded run means one of the
+agent's processes (typically a build) was killed but the agent carried on.
 
 Host-machine metadata includes:
 
@@ -176,7 +245,7 @@ This is the first place to look for:
 
 Check:
 
-- `workspace/solution.py`
+- `workspace.diff`
 - `verify.log`
 - `verification/test_solution.py`
 
@@ -199,12 +268,13 @@ jq -r '"\(.task_group)\t\(.task)\t\(.status)"' results/*/*/*/*/metadata.json
 
 ## Manual Verification
 
-To rerun verification inside an existing result directory:
+To rerun verification for an existing result, restore its workspace first:
 
 ```bash
-cd results/<agent_archive_dir>/<task-group>/<task-id>/<run>/workspace
-export ABC_BENCH_WORKSPACE=$(pwd)
-../verification/verify_solution.sh
+RUN=results/<agent_archive_dir>/<task-group>/<task-id>/<run>
+abc-bench restore-workspace "$RUN" --dest /tmp/ws
+export ABC_BENCH_WORKSPACE=/tmp/ws
+"$RUN/verification/verify_solution.sh"
 ```
 
 ## See Also

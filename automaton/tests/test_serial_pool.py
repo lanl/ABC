@@ -28,6 +28,61 @@ def test_serial_pool_runs_all_and_writes_manifest(tmp_path):
     assert len(lines) == 3
 
 
+def test_stop_check_none_runs_everything(tmp_path):
+    """The opt-in stop hook defaults to None: behaviour is unchanged."""
+    results = SerialAgentPool(
+        ["a", "b", "c"], _ok_runner, checkpoint_root=tmp_path, stop_check=None
+    ).run()
+    assert len(results) == 3
+
+
+def test_stop_check_halts_before_the_next_job(tmp_path):
+    """Once the stop check fires, no further jobs are started."""
+    ran: list[str] = []
+
+    def runner(job: AgentJob) -> JobResult:
+        ran.append(job.job_id)
+        return _ok_runner(job)
+
+    # Stop as soon as the first job has run.
+    def stop_check() -> bool:
+        return len(ran) >= 1
+
+    results = SerialAgentPool(
+        ["a", "b", "c"], runner, checkpoint_root=tmp_path, stop_check=stop_check
+    ).run()
+    assert ran == ["0000"]            # only the first job started
+    assert [r.job_id for r in results] == ["0000"]
+    # The unrun jobs are simply left pending for a later resume.
+    lines = (tmp_path / checkpoint.MANIFEST_NAME).read_text().strip().splitlines()
+    assert len(lines) == 1
+
+
+def test_stop_check_already_set_runs_nothing(tmp_path):
+    ran: list[str] = []
+
+    def runner(job: AgentJob) -> JobResult:
+        ran.append(job.job_id)
+        return _ok_runner(job)
+
+    results = SerialAgentPool(
+        ["a", "b"], runner, checkpoint_root=tmp_path, stop_check=lambda: True
+    ).run()
+    assert ran == []
+    assert results == []
+
+
+def test_a_broken_stop_check_does_not_abort_the_run(tmp_path):
+    """A stop predicate that raises is treated as 'no stop', not a crash."""
+    def boom() -> bool:
+        raise RuntimeError("predicate blew up")
+
+    results = SerialAgentPool(
+        ["a", "b"], _ok_runner, checkpoint_root=tmp_path, stop_check=boom
+    ).run()
+    assert len(results) == 2
+
+
 def test_serial_pool_resume_skips_done(tmp_path):
     calls: list[str] = []
 

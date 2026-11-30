@@ -90,11 +90,60 @@ else
     echo "No python interpreter found (need python3, /opt/conda/bin/python, or python)" >&2
     exit 1
 fi
-OPENCODE_RUNTIME_DIR="$(mktemp -d /tmp/lbm-opencode.XXXXXX)"
+# The OpenCode session store (home/config/cache/data/state) must survive
+# container exit so an interrupted agent can be saved and resumed from the host.
+# When LBM_OPENCODE_RUNTIME_DIR is set (to a host-visible, bind-mounted path) it
+# is used verbatim and NOT removed on exit; the caller owns its lifetime. When
+# unset, behaviour is unchanged: a private /tmp dir removed by the EXIT trap.
+_LBM_REMOVE_RUNTIME=""
+if [[ -n "${LBM_OPENCODE_RUNTIME_DIR:-}" ]]; then
+    OPENCODE_RUNTIME_DIR="${LBM_OPENCODE_RUNTIME_DIR}"
+    mkdir -p "${OPENCODE_RUNTIME_DIR}"
+else
+    OPENCODE_RUNTIME_DIR="$(mktemp -d /tmp/lbm-opencode.XXXXXX)"
+    _LBM_REMOVE_RUNTIME=1
+fi
+
+# Tool-call timings live only in OpenCode's session store, so they are copied
+# out to ${OUTPUT_DIR}/tools.jsonl on every exit path (before a private runtime
+# dir is removed). Best effort: this never changes the run's exit status.
+_LBM_TOOLS_SINCE_MS=""
+_LBM_TOOLS_DONE=""
+_lbm_extract_tools() {
+    [[ -n "${_LBM_TOOLS_DONE}" ]] && return 0
+    _LBM_TOOLS_DONE=1
+    local db="${OPENCODE_RUNTIME_DIR}/opencode/data/opencode/opencode.db"
+    [[ -f "${db}" && -f "${SCRIPT_DIR}/opencode_tools.py" ]] || return 0
+    if [[ -n "${_LBM_TOOLS_SINCE_MS}" ]]; then
+        "${PY_BIN}" "${SCRIPT_DIR}/opencode_tools.py" "${db}" "${OUTPUT_DIR}/tools.jsonl" \
+            --since-ms "${_LBM_TOOLS_SINCE_MS}" >/dev/null 2>&1 || true
+    else
+        "${PY_BIN}" "${SCRIPT_DIR}/opencode_tools.py" "${db}" "${OUTPUT_DIR}/tools.jsonl" \
+            >/dev/null 2>&1 || true
+    fi
+}
+_lbm_on_exit() {
+    set +e
+    _lbm_extract_tools
+    if [[ -n "${_LBM_REMOVE_RUNTIME}" ]]; then
+        rm -rf "${OPENCODE_RUNTIME_DIR}"
+    fi
+}
+_lbm_on_signal() {
+    local sig="$1"
+    set +e
+    _lbm_extract_tools
+    trap - "${sig}"
+    kill -s "${sig}" $$
+}
+trap _lbm_on_exit EXIT
+trap '_lbm_on_signal TERM' TERM
+trap '_lbm_on_signal INT' INT
 OPENCODE_OUTPUT_DIR="${OUTPUT_DIR}/opencode"
+# Provenance for saved/resumed sessions: the version that actually ran.
+/usr/local/bin/opencode --version > "${OUTPUT_DIR}/opencode_version.txt" 2>/dev/null || true
 OPENCODE_LOG_DIR="${OPENCODE_OUTPUT_DIR}/logs"
 mkdir -p "${OPENCODE_LOG_DIR}"
-trap 'rm -rf "${OPENCODE_RUNTIME_DIR}"' EXIT
 OPENCODE_RUNTIME_OUTPUT_DIR="${OPENCODE_RUNTIME_DIR}/opencode"
 OPENCODE_HOME="${OPENCODE_RUNTIME_OUTPUT_DIR}/home"
 mkdir -p \
@@ -337,26 +386,44 @@ echo "" | tee -a "${OUTPUT_DIR}/harness.log"
 # of the opening turn for nothing.
 RUN_MESSAGE="Follow the instructions below exactly. Read the workspace, do the requested work, and emit outputs where the instructions say."
 SESSION_TITLE="abc-mine"
+
+# A fresh run lets OpenCode assign the session id (`--session` only accepts an
+# existing session). On resume (LBM_RESUME=1) the restored store's session is
+# continued by its id (LBM_OPENCODE_SESSION_ID, required), with a short
+# interruption notice instead of the full task prompt.
+_OC_ARGS=(run --dir "${WORKSPACE}" --model "${OPENCODE_MODEL_ID}"
+          --format default --dangerously-skip-permissions)
+if [[ -n "${LBM_OPENCODE_SESSION_ID:-}" ]]; then
+    _OC_ARGS+=(--session "${LBM_OPENCODE_SESSION_ID}")
+elif [[ "${LBM_RESUME:-0}" == "1" ]]; then
+    # Never `--continue`: with no matching session it silently starts a fresh
+    # one, and the agent would get only the interruption notice.
+    echo "Error: resume requested without LBM_OPENCODE_SESSION_ID" >&2
+    exit 1
+fi
+if [[ "${LBM_RESUME:-0}" == "1" ]]; then
+    _RESUME_MSG="${LBM_RESUME_MESSAGE:-You were interrupted mid-task. The container was torn down: /tmp contents, any build products, and running processes are gone. Rebuild whatever you need, continue the task from where the prior turn left off, and end your turn when the deliverables are complete.}"
+    _OC_INPUT=/dev/null
+    _OC_PROMPT="${_RESUME_MSG}"
+else
+    [[ -z "${LBM_OPENCODE_SESSION_ID:-}" ]] && _OC_ARGS+=(--title "${SESSION_TITLE}")
+    _OC_INPUT="${WORKSPACE_PROMPT_FILE}"
+    _OC_PROMPT="${RUN_MESSAGE}"
+fi
+
+_LBM_TOOLS_SINCE_MS="$("${PY_BIN}" -c 'import time; print(int(time.time() * 1000))' 2>/dev/null || true)"
+echo "${_LBM_TOOLS_SINCE_MS}" > "${OUTPUT_DIR}/tools_since_ms.txt" 2>/dev/null || true
+
 set +e
 if [[ -n "${TIMEOUT_SECONDS}" ]]; then
-    timeout "${TIMEOUT_SECONDS}" /usr/local/bin/opencode run \
-        --dir "${WORKSPACE}" \
-        --model "${OPENCODE_MODEL_ID}" \
-        --title "${SESSION_TITLE}" \
-        --format default \
-        --dangerously-skip-permissions \
-        "${RUN_MESSAGE}" \
-        < "${WORKSPACE_PROMPT_FILE}" \
+    timeout "${TIMEOUT_SECONDS}" /usr/local/bin/opencode "${_OC_ARGS[@]}" \
+        "${_OC_PROMPT}" \
+        < "${_OC_INPUT}" \
         2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
 else
-    /usr/local/bin/opencode run \
-        --dir "${WORKSPACE}" \
-        --model "${OPENCODE_MODEL_ID}" \
-        --title "${SESSION_TITLE}" \
-        --format default \
-        --dangerously-skip-permissions \
-        "${RUN_MESSAGE}" \
-        < "${WORKSPACE_PROMPT_FILE}" \
+    /usr/local/bin/opencode "${_OC_ARGS[@]}" \
+        "${_OC_PROMPT}" \
+        < "${_OC_INPUT}" \
         2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
 fi
 

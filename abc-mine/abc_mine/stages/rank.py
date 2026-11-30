@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import parallel, prompts as prompts_mod, ranking_check, sandbox as sandbox_mod
+from .. import telemetry as telemetry_mod
 from ..config import MineConfig
 from ..manifest import ATTEMPTS_NAME, record_attempt
 from ..prompts import PromptPack
@@ -719,6 +720,7 @@ def rank_group(
             shutil.copy2(ranking_check.__file__, work / CHECKER_FILENAME)
 
         with repo_mod.worktree(cfg.codebase.repo, "HEAD", work / source_name):
+            agent_started = time.monotonic()
             run_result = sandbox_mod.run_agent(
                 cfg,
                 sandbox=sandbox,
@@ -728,9 +730,21 @@ def rank_group(
                 run_dir=run_dir,
                 prompt_text=work_plan.prompt,
             )
+            agent_seconds = time.monotonic() - agent_started
 
         if run_result.dry_run:
             return None
+
+        # Telemetry item: the run id (single context) or "group-N" (interleaving).
+        usage, _ = telemetry_mod.record_run(
+            cfg.rank_dir, item_id.rsplit(":", 1)[-1], run_result.run_dir,
+            keep=cfg.execution.keep_telemetry,
+            pricing=model.get("pricing"),
+            agent_seconds=agent_seconds,
+            label_prefix="attempt",
+            meta={"stage": "rank", "item": item_id, "label": work_plan.label,
+                  "ok": run_result.ok, "model_id": model.get("model", "")},
+        )
 
         output_name = RANKING_FILENAME if full else SHORTLIST_FILENAME
         output_file = run_result.out_path(output_name)
@@ -777,6 +791,7 @@ def rank_group(
             record_attempt(
                 attempts, item_id, "failed", detail=failure or "unknown",
                 model_id=model.get("model", ""),
+                usage=telemetry_mod.compact(usage),
             )
             where = f" ({work_plan.label})" if work_plan.label else ""
             raise RankError(f"ranking failed{where}: {failure}")
@@ -788,11 +803,12 @@ def rank_group(
             n_selected=shortlist["n_selected"],
             n_candidates=len(work_plan.candidates),
             seconds=seconds,
+            usage=telemetry_mod.compact(usage),
         )
         return GroupResult(
             shortlist=shortlist,
             rationale=rationale_file.read_text() if rationale_file.is_file() else "",
-            usage=sandbox_mod.read_usage(run_result.run_dir),
+            usage=usage,
             seconds=seconds,
         )
 

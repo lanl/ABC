@@ -1,7 +1,8 @@
 site_name: Automaton Documentation
 site_description: A general-purpose sandboxed autonomous-agent execution engine
-repo_url: https://github.com/hentisch-LANL/CodingAgentBenchmarks
-repo_name: automaton
+site_url: https://lanl.github.io/ABC/automaton/
+repo_url: https://github.com/lanl/ABC
+repo_name: lanl/ABC
 
 theme:
   name: material
@@ -101,7 +102,7 @@ markdown_extensions:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/hentisch-LANL/CodingAgentBenchmarks
+      link: https://github.com/lanl/ABC
     - icon: fontawesome/brands/python
       link: https://pypi.org/project/automaton/
 

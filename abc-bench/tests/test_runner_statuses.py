@@ -139,3 +139,37 @@ def test_context_length_takes_priority_over_endpoint(tmp_path: Path) -> None:
     status, _ = BenchmarkRunner._classify_harness_failure(execution)
 
     assert status == "FAIL"
+
+
+def test_oom_killed_harness_maps_to_memory_limit_harness_error(tmp_path: Path) -> None:
+    execution = _failed_execution(tmp_path, oom_kills=2)
+
+    status, failure_phase = BenchmarkRunner._classify_harness_failure(execution)
+
+    assert status == "HARNESS_ERROR"
+    assert failure_phase == "memory_limit"
+
+
+def test_memory_limit_takes_priority_over_context_length(tmp_path: Path) -> None:
+    execution = _failed_execution(tmp_path, oom_kills=1, context_length_exceeded=True)
+
+    assert BenchmarkRunner._classify_harness_failure(execution) == ("HARNESS_ERROR", "memory_limit")
+
+
+def test_memory_cgroup_config(tmp_path: Path) -> None:
+    import pytest
+
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path)
+    assert Config(config_path).memory_cgroup is False
+
+    config_path.write_text(config_path.read_text().replace(
+        "  sandbox_network: true\n", "  sandbox_network: true\n  memory_cgroup: true\n"))
+    config = Config(config_path)
+    assert config.memory_cgroup is True
+    runner = BenchmarkRunner(config, config.group_resolver(), dry_run=True, stream_output=False)
+    assert runner._sandbox(tmp_path).memory_cgroup is True
+
+    config_path.write_text(config_path.read_text().replace("memory_cgroup: true", "memory_cgroup: yes please"))
+    with pytest.raises(ValueError, match="memory_cgroup"):
+        Config(config_path).memory_cgroup

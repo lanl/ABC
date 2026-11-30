@@ -523,6 +523,22 @@ def test_worktree_cleanup_survives_leftover_files(repo, tmp_path):
     assert "wt" not in _run(path, "git", "worktree", "list")
 
 
+def test_worktree_survives_a_prune_that_cannot_see_it(repo, tmp_path):
+    """Regression: on a multi-node job each node's scratch is invisible to the
+    others, so another node's ``git worktree prune`` saw this worktree as missing
+    and deleted its registration mid-run, breaking every git command in it."""
+    path, shas = repo
+    dest = tmp_path / "wt"
+    hidden = tmp_path / "hidden"
+    with R.worktree(path, shas["tip"], dest) as tree:
+        tree.rename(hidden)  # what another node sees
+        _run(path, "git", "worktree", "prune")
+        hidden.rename(dest)
+        assert _run(tree, "git", "rev-parse", "HEAD").strip() == shas["tip"]
+    assert not dest.exists()
+    assert "wt" not in _run(path, "git", "worktree", "list")
+
+
 def test_worktree_reuses_a_stale_destination(repo, tmp_path):
     path, shas = repo
     dest = tmp_path / "wt"

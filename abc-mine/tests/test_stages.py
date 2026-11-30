@@ -585,8 +585,14 @@ def test_harness_sends_the_prompt_on_stdin_not_as_an_attachment():
     run_lines = [l for l in script.splitlines() if not l.lstrip().startswith("#")]
     body = "\n".join(run_lines)
     assert "--file" not in body
-    assert body.count('< "${WORKSPACE_PROMPT_FILE}"') == 2
-    assert body.count('--title "${SESSION_TITLE}"') == 2
+    # The opencode invocation is shared between the timeout and no-timeout
+    # branches, so the stdin redirect appears once per branch and reads from
+    # _OC_INPUT, which the fresh-run path sets to WORKSPACE_PROMPT_FILE.
+    assert body.count('< "${_OC_INPUT}"') == 2
+    assert '_OC_INPUT="${WORKSPACE_PROMPT_FILE}"' in body
+    # --title is still passed on a fresh (non-resume) session to avoid the
+    # title-generation round trip; the resume path reuses the existing session.
+    assert '--title "${SESSION_TITLE}"' in body
 
 
 # ===========================================================================

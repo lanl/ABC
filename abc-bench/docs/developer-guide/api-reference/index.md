@@ -346,7 +346,7 @@ def function_name(param1: type1, param2: type2 = default) -> return_type:
 ## Source Code
 
 All source code is in the `abc_bench/` package:
-- [GitHub Repository](https://github.com/example/CodingAgentBenchmarks/tree/main/abc-bench/abc_bench)
+- [GitHub Repository](https://github.com/lanl/ABC/tree/main/abc-bench/abc_bench)
 
 ## Version
 

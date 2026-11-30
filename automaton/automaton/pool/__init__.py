@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import AgentPool, CleanJob, DoneCheck, Runner
+from .base import AgentPool, CleanJob, DoneCheck, Runner, StopCheck
 from .checkpoint import DONE_MARKER, MANIFEST_NAME
 from .job import AgentJob, JobResult, JobStatus
 from .serial_pool import SerialAgentPool
@@ -32,6 +32,7 @@ __all__ = [
     "JobResult",
     "JobStatus",
     "Runner",
+    "StopCheck",
     "SerialAgentPool",
     "MPIAgentPool",
     "DONE_MARKER",

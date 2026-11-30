@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from automaton import Agent
 from .config import DEFAULT_CONFIG_PATH, Config, initialize_user_config
 from .container import ContainerManager
 from .install import ensure_smoke_test_installed, install_source, InstallError
+from . import result_format
 from .runner import BenchmarkRunner, _safe_path_segment
 from .task import Task
 
@@ -435,6 +437,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             harness_memory_limit_bytes=args.harness_memory_limit,
             harness_memory_limit_fraction=None if args.no_harness_memory_limit else args.harness_memory_limit_fraction,
             sandbox_network=not args.no_sandbox_network,
+            keep_workspace=args.keep_workspace,
         )
         result = runner.run(
             task_id=args.task,
@@ -553,6 +556,7 @@ def cmd_run_tasks(args: argparse.Namespace) -> int:
             harness_memory_limit_bytes=args.harness_memory_limit,
             harness_memory_limit_fraction=None if args.no_harness_memory_limit else args.harness_memory_limit_fraction,
             sandbox_network=not args.no_sandbox_network,
+            keep_workspace=args.keep_workspace,
         )
         pool_runner = BenchmarkPoolRunner(
             config,
@@ -599,6 +603,137 @@ def cmd_run_tasks(args: argparse.Namespace) -> int:
 
             traceback.print_exc()
         return 1
+
+
+def _parse_group_map(pairs: list[str] | None) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for pair in pairs or []:
+        old, sep, new = pair.partition("=")
+        if not sep or not old or not new:
+            raise ValueError(f"invalid --group-map {pair!r}; expected OLD=NEW")
+        mapping[old] = new
+    return mapping
+
+
+def _base_task(metadata_path: Path, resolver, group_map: dict[str, str]) -> Task:
+    """Resolve the task whose starting workspace a recorded run used."""
+    import json
+
+    with open(metadata_path) as handle:
+        metadata = json.load(handle)
+    group = metadata.get("task_group")
+    task_id = metadata.get("task")
+    if not group or not task_id:
+        raise ValueError(f"{metadata_path} does not record task_group/task")
+    return Task(task_id, resolver, task_group=group_map.get(group, group))
+
+
+def _available_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def cmd_compress_results(args: argparse.Namespace) -> int:
+    """Compress expanded runs (full workspace copies) to workspace deltas.
+
+    Every run's task is resolved before anything is compressed. Runs are then
+    compressed with up to ``--jobs`` worker processes; on the first failure no
+    new runs are started, in-flight runs finish, and the command exits nonzero.
+    The failed run is left expanded.
+    """
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
+    if args.jobs < 0:
+        print("Error: --jobs must be 0 (all available CPUs) or a positive integer", file=sys.stderr)
+        return 1
+    try:
+        config = Config(args.config)
+        group_map = _parse_group_map(args.group_map)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    resolver = _resolver(config, args)
+
+    work: list[tuple[Path, Path, str]] = []
+    for run_dir in result_format.find_expanded_runs(Path(p) for p in args.paths):
+        try:
+            task = _base_task(run_dir / "metadata.json", resolver, group_map)
+        except (FileNotFoundError, ValueError) as e:
+            print(f"Error: cannot find the task for {run_dir}: {e}", file=sys.stderr)
+            return 1
+        work.append((run_dir, task.workspace_dir, task.task_ref))
+
+    if args.dry_run:
+        for run_dir, _, task_ref in work:
+            print(f"would compress {run_dir} against {task_ref}")
+        print(f"would compress {len(work)} run(s)")
+        return 0
+
+    jobs = args.jobs or _available_cpus()
+    jobs = max(1, min(jobs, len(work) or 1))
+    print(f"compressing {len(work)} run(s) with {jobs} worker(s)")
+
+    compressed = 0
+    saved = 0
+    failed: list[tuple[Path, BaseException]] = []
+    queue = list(reversed(work))
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        running = {}
+        while queue or running:
+            while queue and not failed and len(running) < jobs:
+                item = queue.pop()
+                running[pool.submit(result_format.compress_expanded_run, *item)] = item[0]
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in done:
+                run_dir = running.pop(future)
+                try:
+                    manifest = future.result()
+                except Exception as e:  # noqa: BLE001 - reported, then the command fails
+                    print(f"Error: could not compress {run_dir}: {e}", file=sys.stderr)
+                    failed.append((run_dir, e))
+                    continue
+                compressed += 1
+                saved += manifest["result"]["bytes"] - manifest["archive_bytes"]
+                print(
+                    f"ok {run_dir} ({len(manifest['added'])} added, {len(manifest['modified'])} modified, "
+                    f"{len(manifest['deleted'])} deleted; {manifest['archive_bytes']} bytes)",
+                    flush=True,
+                )
+            if failed:
+                queue.clear()
+
+    print(f"compressed {compressed} of {len(work)} run(s), freeing about {saved / 1024**3:.1f} GiB")
+    if failed:
+        print(f"Error: stopped after {len(failed)} failure(s); remaining runs were left expanded", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_restore_workspace(args: argparse.Namespace) -> int:
+    """Rebuild a compressed run's final workspace from its task and delta."""
+    try:
+        config = Config(args.config)
+        group_map = _parse_group_map(args.group_map)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    resolver = _resolver(config, args)
+    run_dir = Path(args.run_dir)
+    manifest = result_format.read_manifest(run_dir)
+    if manifest is None:
+        print(f"Error: {run_dir} is not a compressed run (no {result_format.MANIFEST_NAME})", file=sys.stderr)
+        return 1
+    try:
+        group, _, task_id = manifest["task_ref"].partition("/")
+        task = Task(task_id, resolver, task_group=group_map.get(group, group))
+        dest = result_format.restore_workspace(run_dir, task.workspace_dir, Path(args.dest))
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    print(f"Restored {manifest['task_ref']} workspace to {dest}")
+    return 0
 
 
 def main() -> int:
@@ -810,6 +945,11 @@ def main() -> int:
         action="store_true",
         help="Run harness and verification with host networking instead of loopback-only sandboxing",
     )
+    parser_run.add_argument(
+        "--keep-workspace",
+        action="store_true",
+        help="Keep the full final workspace (expanded result format) instead of a delta against the task",
+    )
     parser_run.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
     parser_run.set_defaults(func=cmd_run)
 
@@ -879,8 +1019,50 @@ def main() -> int:
         action="store_true",
         help="Run harness and verification with host networking instead of loopback-only sandboxing",
     )
+    parser_run_tasks.add_argument(
+        "--keep-workspace",
+        action="store_true",
+        help="Keep the full final workspace (expanded result format) instead of a delta against the task",
+    )
     parser_run_tasks.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
     parser_run_tasks.set_defaults(func=cmd_run_tasks)
+
+    group_map_help = (
+        "Resolve a recorded task group under a different installed name, e.g. "
+        "truchas=truchas-old (repeatable)"
+    )
+    parser_compress = subparsers.add_parser(
+        "compress-results",
+        help="Compress expanded runs (full workspace copies) to workspace deltas, in place",
+    )
+    parser_compress.add_argument("paths", nargs="+", help="Run directories or archive roots to scan")
+    parser_compress.add_argument("--group-map", action="append", metavar="OLD=NEW", help=group_map_help)
+    parser_compress.add_argument("--dry-run", action="store_true", help="List runs that would be compressed")
+    parser_compress.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=1,
+        help="Number of runs to compress in parallel; 0 uses all CPUs available to this process (default: 1)",
+    )
+    parser_compress.add_argument(
+        "--task-dir", type=Path, default=None, help="Directory containing task groups (highest resolution priority)"
+    )
+    parser_compress.add_argument("--config", type=Path, default=None, help=f"Path to config file (default: {DEFAULT_CONFIG_PATH})")
+    parser_compress.set_defaults(func=cmd_compress_results)
+
+    parser_restore = subparsers.add_parser(
+        "restore-workspace",
+        help="Rebuild a compressed run's final workspace from its task and stored delta",
+    )
+    parser_restore.add_argument("run_dir", help="Run directory containing workspace_delta.json")
+    parser_restore.add_argument("--dest", required=True, help="Directory to create")
+    parser_restore.add_argument("--group-map", action="append", metavar="OLD=NEW", help=group_map_help)
+    parser_restore.add_argument(
+        "--task-dir", type=Path, default=None, help="Directory containing task groups (highest resolution priority)"
+    )
+    parser_restore.add_argument("--config", type=Path, default=None, help=f"Path to config file (default: {DEFAULT_CONFIG_PATH})")
+    parser_restore.set_defaults(func=cmd_restore_workspace)
 
     args = parser.parse_args()
     if not args.command:

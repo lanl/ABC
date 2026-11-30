@@ -202,3 +202,40 @@ def test_model_registry_requires_api_key_env(tmp_path: Path, monkeypatch) -> Non
     sandbox = Sandbox()
     with pytest.raises(RuntimeError, match="DEMO_API_KEY"):
         sandbox.model_registry(agent)
+
+
+def test_stop_check_terminates_the_whole_process_group(tmp_path, monkeypatch):
+    import time
+
+    import automaton.sandbox as sandbox_mod
+    from automaton.sandbox import Sandbox
+
+    monkeypatch.setattr(sandbox_mod, "STOP_POLL_SECONDS", 0.1)
+    sb = Sandbox(host_root=tmp_path, stream_output=False)
+    flag = tmp_path / "STOP"
+    marker = tmp_path / "child_alive"
+    # A child that would outlive its parent unless the whole group is signalled.
+    cmd = ["bash", "-c", f"(sleep 30; touch {marker}) & echo started; sleep 30"]
+    start = time.monotonic()
+
+    def stop():
+        if time.monotonic() - start > 0.5:
+            flag.write_text("x")
+        return flag.exists()
+
+    result = sb._run_logged(cmd, tmp_path / "log.txt", cwd=tmp_path, stop_check=stop)
+    assert time.monotonic() - start < 10
+    assert result.returncode != 0
+    assert sb._last_run_interrupted
+    assert "started" in (tmp_path / "log.txt").read_text()
+    time.sleep(0.5)
+    assert not marker.exists()
+
+
+def test_no_stop_check_leaves_behaviour_unchanged(tmp_path):
+    from automaton.sandbox import Sandbox
+
+    sb = Sandbox(host_root=tmp_path, stream_output=False)
+    result = sb._run_logged(["bash", "-c", "echo hi"], tmp_path / "log.txt", cwd=tmp_path)
+    assert result.returncode == 0
+    assert not sb._last_run_interrupted

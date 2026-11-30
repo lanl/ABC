@@ -23,9 +23,9 @@ import threading
 import time
 import zlib
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from .usage import compute_cost, normalize_usage
@@ -46,6 +46,15 @@ KNOWN_API_STYLES = frozenset({"chat_completions", "responses", ANTHROPIC_MESSAGE
 #: Version header required on every Anthropic Messages request. The API treats
 #: this as mandatory, so the proxy supplies it rather than trusting the client.
 ANTHROPIC_VERSION = "2023-06-01"
+
+#: Substrings in an upstream 4xx body that mean the run's spending budget is
+#: gone. Matched case-insensitively. The AI Portal returns HTTP 422 with a body
+#: containing "Budget has been exceeded"; left to itself OpenCode would retry
+#: such a response until the per-agent timeout, burning the whole allocation on
+#: requests that can never succeed. Budget detection is opt-in (see
+#: :class:`ModelProxy`): the default proxy passes the response through unchanged,
+#: so nothing about existing behaviour changes unless a caller asks for it.
+BUDGET_EXHAUSTED_PHRASES = ("budget has been exceeded", "budget exceeded")
 
 #: Request paths the Anthropic Messages API serves. Used to reject a model whose
 #: declared API style contradicts the endpoint the harness actually called, which
@@ -96,6 +105,10 @@ PROVIDER_EXECUTED_TOOL_TYPES = frozenset(
 # is reported rather than silently allowed, so a new provider-side tool type
 # fails closed instead of slipping through.
 LOCALLY_EXECUTED_TOOL_TYPES = frozenset({"function", "custom", "namespace"})
+
+
+def _utc_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class ProviderExecutedToolBlocked(RuntimeError):
@@ -275,6 +288,7 @@ class _UpstreamProxyCore:
         request_deadline_seconds: float = 900.0,
         usage_records_file: Path | None = None,
         allowed_provider_executed_tools: frozenset[str] | set[str] | None = None,
+        budget_exhausted_callback: "Callable[[str], None] | None" = None,
     ):
         self.model_registry = {}
         for model_name, config in model_registry.items():
@@ -307,6 +321,11 @@ class _UpstreamProxyCore:
             str(name).strip().lower() for name in (allowed_provider_executed_tools or ())
         )
         self.blocked_provider_executed_tools: list[str] = []
+        #: Opt-in: called once, the first time an upstream 4xx is recognized as a
+        #: spent-budget response. Default None leaves behaviour identical.
+        self.budget_exhausted_callback = budget_exhausted_callback
+        #: Set once budget exhaustion has been seen, so the callback fires once.
+        self.budget_exhausted = False
 
     def forward(self, request: ProxyRequest) -> ProxyResponse:
         self.endpoint_exhausted = False
@@ -371,11 +390,14 @@ class _UpstreamProxyCore:
             else:
                 conn = http.client.HTTPConnection(upstream.netloc, timeout=attempt_timeout)
 
+            attempt_start = time.monotonic()
+            attempt_started_at = _utc_timestamp()
             try:
                 self._log(
                     f"{request.method} {request.path} attempt {self.attempt_count} -> {upstream.scheme}://{upstream.netloc}{upstream_path}"
                 )
                 attempt_start = time.monotonic()
+                attempt_started_at = _utc_timestamp()
                 conn.request(request.method, upstream_path, body=request.body or None, headers=headers)
                 response = conn.getresponse()
                 response_body = response.read()
@@ -397,6 +419,9 @@ class _UpstreamProxyCore:
                     if self._is_context_length_error(response.status, response_body):
                         self.context_length_exceeded = True
                         self.last_error_kind = "context_length_exceeded"
+                    if self._is_budget_exhausted_error(response.status, response_body):
+                        self.last_error_kind = "budget_exhausted"
+                        self._note_budget_exhausted(error_detail)
                     self._log(f"{request.method} {request.path} body: {self._truncate_log_text(error_detail)}")
                     self._report_live_error(
                         f"Model proxy upstream error {response.status} {response.reason}: {self._truncate_log_text(error_detail)}"
@@ -415,6 +440,8 @@ class _UpstreamProxyCore:
                     upstream_model_name=str(target.get("model", "")),
                     pricing=target.get("cost"),
                     duration_seconds=attempt_duration,
+                    started_at=attempt_started_at,
+                    ended_at=_utc_timestamp(),
                 )
                 return ProxyResponse(
                     status=response.status,
@@ -423,6 +450,8 @@ class _UpstreamProxyCore:
                     body=response_body,
                 )
             except Exception as exc:
+                attempt_ended_at = _utc_timestamp()
+                attempt_seconds = time.monotonic() - attempt_start
                 self.last_error_status = None
                 self.last_error_kind = "endpoint_transport_error"
                 self.last_error_detail = f"{type(exc).__name__}: {exc}"
@@ -448,6 +477,9 @@ class _UpstreamProxyCore:
                     pricing=target.get("cost"),
                     usage_status="missing",
                     usage_missing_reason="http_error_or_incomplete_response",
+                    duration_seconds=attempt_seconds,
+                    started_at=attempt_started_at,
+                    ended_at=attempt_ended_at,
                 )
                 time.sleep(sleep_for)
                 backoff_seconds = min(backoff_seconds * 2.0, 30.0)
@@ -684,6 +716,44 @@ class _UpstreamProxyCore:
             code in lowered for code in self._CONTEXT_LENGTH_CODES
         )
 
+    def _is_budget_exhausted_error(self, status: int, content: bytes) -> bool:
+        """Return True when an upstream 4xx means the run's budget is spent.
+
+        The AI Portal signals a spent budget with HTTP 422 and a body mentioning
+        "Budget has been exceeded". Matched against both the structured error
+        fields and the raw body so provider wording variants still trip it.
+        Detection only *runs* when a caller supplied a callback; with no callback
+        this is never consulted and the response passes through unchanged.
+        """
+        if self.budget_exhausted_callback is None:
+            return False
+        if status not in (400, 413, 422):
+            return False
+        text = content.decode(errors="replace")
+        if not text.strip():
+            return False
+        lowered = text.lower()
+        return any(phrase in lowered for phrase in BUDGET_EXHAUSTED_PHRASES)
+
+    def _note_budget_exhausted(self, detail: str) -> None:
+        """Fire the budget callback exactly once, swallowing callback errors.
+
+        The callback is the run-wide stop trigger; it must never propagate an
+        exception back into the broker thread (which would hang the agent on a
+        socket that never replies). The response is still returned to the agent
+        verbatim so the harness sees the real upstream status.
+        """
+        if self.budget_exhausted:
+            return
+        self.budget_exhausted = True
+        callback = self.budget_exhausted_callback
+        if callback is None:
+            return
+        try:
+            callback(detail)
+        except Exception as exc:  # noqa: BLE001 - never kill the broker thread
+            self._log(f"budget-exhausted callback raised {type(exc).__name__}: {exc}")
+
     def _decode_response_body(self, content: bytes) -> str:
         text = content.decode(errors="replace").strip()
         if not text:
@@ -764,6 +834,8 @@ class _UpstreamProxyCore:
         usage_status: str | None = None,
         usage_missing_reason: str | None = None,
         duration_seconds: float | None = None,
+        started_at: str | None = None,
+        ended_at: str | None = None,
     ) -> None:
         endpoint = request.path
         record: dict[str, Any] = {
@@ -774,6 +846,10 @@ class _UpstreamProxyCore:
             "http_status": response_status,
             "duration_seconds": duration_seconds,
         }
+        if started_at is not None:
+            record["started_at"] = started_at
+        if ended_at is not None:
+            record["ended_at"] = ended_at
         if usage_status is not None:
             record["usage_status"] = usage_status
             if usage_missing_reason is not None:
@@ -966,6 +1042,7 @@ class ModelProxy:
         request_deadline_seconds: float = 900.0,
         usage_records_file: Path | None = None,
         allowed_provider_executed_tools: frozenset[str] | set[str] | None = None,
+        budget_exhausted_callback: "Callable[[str], None] | None" = None,
     ):
         self.core = _UpstreamProxyCore(
             model_registry,
@@ -973,6 +1050,7 @@ class ModelProxy:
             request_deadline_seconds=request_deadline_seconds,
             usage_records_file=usage_records_file,
             allowed_provider_executed_tools=allowed_provider_executed_tools,
+            budget_exhausted_callback=budget_exhausted_callback,
         )
         self.log_file = log_file
         self._broker_thread: threading.Thread | None = None
@@ -1058,6 +1136,11 @@ class ModelProxy:
     @property
     def context_length_exceeded(self) -> bool:
         return self.core.context_length_exceeded
+
+    @property
+    def budget_exhausted(self) -> bool:
+        """True once the proxy saw an upstream spent-budget response (opt-in)."""
+        return self.core.budget_exhausted
 
     @property
     def last_error_kind(self) -> str | None:

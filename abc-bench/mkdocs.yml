@@ -1,8 +1,8 @@
 site_name: ABC Bench Documentation
 site_description: Autonomous benchmark suite for scientific computing tasks
-site_url: https://example.com/abc-bench/
-repo_url: https://github.com/example/CodingAgentBenchmarks
-repo_name: example/CodingAgentBenchmarks
+site_url: https://lanl.github.io/ABC/abc-bench/
+repo_url: https://github.com/lanl/ABC
+repo_name: lanl/ABC
 
 theme:
   name: material
@@ -122,9 +122,9 @@ markdown_extensions:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/example/CodingAgentBenchmarks
+      link: https://github.com/lanl/ABC
 
 extra_css:
   - stylesheets/extra.css
 
-copyright: Copyright &copy; 2024-2026 LANL-Bench Contributors
+copyright: Copyright &copy; 2024-2026 ABC Bench Contributors

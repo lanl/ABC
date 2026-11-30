@@ -20,16 +20,14 @@ variables, and commands are a breaking change; consult each component's guide.
 
 ## Source provenance
 
-The snapshots originate from these local source revisions. The mining snapshot
-also includes working-tree changes and new source/tests present when exported;
-the revision alone does not reproduce those changes.
+The snapshots are synced from these internal source revisions.
 
 | Original component | Source revision |
 | --- | --- |
-| Automaton | `c7f97d9d337b79d31b1682f509430174e635666b` |
-| Benchmark suite | `fd700745776264633b5e89c1a58136f916a60e6f` |
-| CI tooling | `675a1b7dabe093c5ea74b9f7877db7215325883a` |
-| Mining tools | `172da6fd40db03a19eb5d182e410b1bcfb1112aa` |
+| Automaton | `ba88696e38f0d499aad900fd1468bf4dab56cfda` |
+| Benchmark suite | `7004f14ebe365e52c6da4b1770fc12e92b241d2f` |
+| CI tooling | `6b07f869f90c374c1521dce176b42e17a80ed969` |
+| Mining tools | `9c0fb21f34ce245f8427eeec388db13b61b28ebf` |
 
 Examples use configurable or placeholder provider endpoints and paths. Supply
 credentials through environment variables or your CI secret store. Do not commit
@@ -50,12 +48,13 @@ The renamed source snapshot was checked with Python 3.14:
 
 | Component | Unit tests |
 | --- | --- |
-| Automaton | 94 passed, 1 skipped |
-| ABC Bench | 135 passed |
-| ABC Mine | 463 passed |
+| Automaton | 110 passed, 1 skipped |
+| ABC Bench | 154 passed |
+| ABC Mine | 520 passed |
 | ABC CI (launcher and report renderer) | 29 passed |
 
-All four MkDocs sites build successfully. Editable package installation and the
+All four MkDocs sites build with `--strict`; they are published together to
+GitHub Pages at <https://lanl.github.io/ABC/> by `.github/workflows/docs.yml`. Editable package installation and the
 renamed command help were checked; benchmark task discovery and configuration
 initialization were exercised using an isolated temporary home directory.
 The release scan found no matches for the checked common credential patterns or

@@ -125,6 +125,14 @@ defaults:
   timeout_seconds: 1800
   sandbox_network: true
 
+  # Cap each run's memory with a cgroup (a systemd user scope per command)
+  # instead of a per-process ulimit -v. The cap then bounds the run's total
+  # memory, so a runaway build is OOM-killed inside its run instead of taking
+  # down the node, and the run is recorded as HARNESS_ERROR (memory_limit).
+  # Needs a user systemd manager with the memory controller delegated; runs
+  # fail with an error if it is enabled but unavailable.
+  memory_cgroup: false
+
   # Provider-executed ("native") tool types the model proxy may forward, e.g.
   # web_search. These run on the model provider's infrastructure rather than
   # inside the sandbox, so sandbox_network cannot confine them and their use
@@ -177,6 +185,14 @@ class Config(AutomatonConfig):
     def results_dir(self) -> Path:
         """Get results directory path."""
         return Path(self.defaults.get("results_dir", "results"))
+
+    @property
+    def memory_cgroup(self) -> bool:
+        """Whether runs are memory-capped with a cgroup rather than ``ulimit -v``."""
+        value = self.defaults.get("memory_cgroup", False)
+        if not isinstance(value, bool):
+            raise ValueError(f"defaults.memory_cgroup must be true or false, got {value!r}")
+        return value
 
     @property
     def package_root(self) -> Path:

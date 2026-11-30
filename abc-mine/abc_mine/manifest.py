@@ -100,6 +100,7 @@ WARNING_KEYS = (
     "execution.max_attempts",
     "execution.timeout_seconds",
     "execution.keep_logs",
+    "execution.keep_telemetry",
     "execution.sandboxed",
     "rank",
     "toolchain.full_build_seconds",
@@ -109,6 +110,7 @@ WARNING_KEYS = (
 #: Keys that legitimately vary between allocations; noted only.
 EXEMPT_KEYS = (
     "model.base_url",
+    "model.pricing",
     "execution.scratch_dir",
 )
 
@@ -291,6 +293,7 @@ def config_fingerprint(
         "execution.timeout_seconds": cfg.execution.timeout_seconds,
         "execution.scratch_dir": cfg.execution.scratch_dir,
         "execution.keep_logs": cfg.execution.keep_logs,
+        "execution.keep_telemetry": cfg.execution.keep_telemetry,
         "execution.sandboxed": cfg.execution.sandboxed,
         "rank": {
             "method": cfg.rank.method,
@@ -305,6 +308,7 @@ def config_fingerprint(
         "model.base_url": model.get("base_url", ""),
         "model.id": model.get("model", ""),
         "model.api": model.get("api", ""),
+        "model.pricing": model.get("pricing"),
     }
 
 

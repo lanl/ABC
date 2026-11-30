@@ -91,6 +91,16 @@ SELECTION_MODES = ("all", "recent", "sample", "range")
 #: file; ``LLM_API_KEY`` is never recorded anywhere.
 LLM_ENV_VARS = ("LLM_BASE_URL", "LLM_MODEL", "LLM_API", "LLM_API_KEY")
 
+#: Optional model prices, USD per 1M tokens, mapped to the automaton model
+#: ``cost`` keys. All four or none: a partial price list would silently price
+#: some token categories at zero.
+LLM_PRICE_ENV_VARS = (
+    ("LLM_PRICE_INPUT_PER_1M", "input_per_1m"),
+    ("LLM_PRICE_CACHE_READ_PER_1M", "cache_read_input_per_1m"),
+    ("LLM_PRICE_CACHE_WRITE_PER_1M", "cache_write_input_per_1m"),
+    ("LLM_PRICE_OUTPUT_PER_1M", "output_per_1m"),
+)
+
 #: Upstream API styles a run may use, in ``LLM_API``. The style determines both
 #: the protocol the harness speaks and the credential scheme the model proxy
 #: sends upstream, so it is part of the run's identity rather than a transport
@@ -423,6 +433,10 @@ class ExecutionConfig:
         diagnose a failure, discard the rest. (The original pipeline discarded
         everything, which made failures effectively unbudgeted and
         undiagnosable.)
+    keep_telemetry : bool
+        Keep per-item usage, cost, and tool-timing telemetry (small JSON files
+        under each stage's ``telemetry/`` directory) for every item, whatever
+        ``keep_logs`` says. Default true.
     sandboxed : bool
         Route model traffic through the loopback proxy and isolate the network.
     """
@@ -433,6 +447,7 @@ class ExecutionConfig:
     timeout_seconds: int | None = None
     scratch_dir: str = "/var/tmp"
     keep_logs: str = "failed"
+    keep_telemetry: bool = True
     sandboxed: bool = True
 
     def __post_init__(self) -> None:
@@ -760,6 +775,7 @@ def load(path: Path | str, *, overrides: Mapping[str, Any] | None = None) -> Min
         timeout_seconds=_opt_int(ex.get("timeout_seconds"), "execution.timeout_seconds"),
         scratch_dir=str(ex.get("scratch_dir", "/var/tmp")),
         keep_logs=str(ex.get("keep_logs", "failed")),
+        keep_telemetry=bool(ex.get("keep_telemetry", True)),
         sandboxed=bool(ex.get("sandboxed", True)),
     )
 
@@ -872,7 +888,7 @@ def _apply_override(raw: dict[str, Any], dotted: str, value: Any) -> None:
     node[parts[-1]] = value
 
 
-def llm_env() -> dict[str, str]:
+def llm_env() -> dict[str, Any]:
     """Return the model-endpoint settings from the environment (key excluded).
 
     Raises
@@ -905,7 +921,46 @@ def llm_env() -> dict[str, str]:
             "LLM_API must be one of " + ", ".join(repr(s) for s in LLM_API_STYLES)
             + f", got {api!r}"
         )
-    return {"base_url": base_url, "model": model, "api": api}
+    resolved: dict[str, Any] = {"base_url": base_url, "model": model, "api": api}
+    pricing = llm_pricing()
+    if pricing is not None:
+        resolved["pricing"] = pricing
+    return resolved
+
+
+def llm_pricing() -> dict[str, Any] | None:
+    """Return model prices from the environment, or ``None`` when unpriced.
+
+    Prices are USD per 1M tokens, one per token category. They only turn token
+    counts into money; they never change what an agent does, so they are not
+    part of a run's comparability lock.
+
+    Raises
+    ------
+    ConfigError
+        If only some prices are set, or a price is not a non-negative number.
+    """
+    values = {name: os.environ.get(name, "").strip() for name, _ in LLM_PRICE_ENV_VARS}
+    present = [name for name, value in values.items() if value]
+    if not present:
+        return None
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise ConfigError(
+            "model pricing is partially configured; set all of "
+            + ", ".join(name for name, _ in LLM_PRICE_ENV_VARS)
+            + " (USD per 1M tokens) or none of them. Missing: " + ", ".join(missing)
+        )
+    pricing: dict[str, Any] = {"currency": "USD"}
+    for name, key in LLM_PRICE_ENV_VARS:
+        try:
+            price = float(values[name])
+        except ValueError:
+            raise ConfigError(f"{name} must be a number (USD per 1M tokens), got {values[name]!r}") from None
+        if price < 0 or price != price:
+            raise ConfigError(f"{name} must be a non-negative number, got {values[name]!r}")
+        pricing[key] = price
+    return pricing
 
 
 def validate_paths(cfg: MineConfig) -> list[str]:

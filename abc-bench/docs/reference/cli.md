@@ -215,6 +215,7 @@ Optional arguments:
 | `--dry-run` | Print actions without running |
 | `--no-stream-output` | Disable live log streaming |
 | `--no-clean-env` | Preserve task environment |
+| `--keep-workspace` | Keep the full final workspace (expanded result format) instead of a delta against the task |
 | `--no-sandbox-network` | Disable loopback-only sandboxing for harness and verification |
 | `--no-repeat-tasks` | Skip the run if organized results already exist for the same agent configuration |
 | `--harness-memory-limit SIZE` | Fixed memory cap |
@@ -283,6 +284,7 @@ Optional arguments:
 | `--no-stream-output` | Disable live log streaming |
 | `--no-repeat-tasks` | Skip tasks that already have organized results for the same agent configuration |
 | `--no-clean-env` | Preserve task environment |
+| `--keep-workspace` | Keep the full final workspace (expanded result format) instead of a delta against the task |
 | `--no-sandbox-network` | Disable loopback-only sandboxing for harness and verification |
 | `--harness-memory-limit SIZE` | Fixed memory cap |
 | `--harness-memory-limit-fraction FRACTION` | Fraction of available memory as cap |
@@ -304,6 +306,46 @@ Notes:
 - `--output-dir` is intentionally not supported for batch runs; use `--results-dir`
 - by default, harness and verification run in a loopback-only network namespace; use `--no-sandbox-network` to opt out
 - `build_env.sh` is not sandboxed and retains host networking
+
+## Result Commands
+
+See [Workspace Storage](../user-guide/results.md#workspace-storage-compressed-and-expanded-formats)
+for the result format these commands work with.
+
+### `abc-bench restore-workspace`
+
+Rebuild a compressed run's final workspace from its task and stored delta.
+
+```bash
+abc-bench restore-workspace RUN_DIR --dest DIR [--group-map OLD=NEW] [--task-dir PATH]
+```
+
+The task named in the run's `workspace_delta.json` must be available, and its
+workspace must match the recorded base digest. `DIR` must not exist.
+
+### `abc-bench compress-results`
+
+Compress expanded runs (full `workspace/` copies) in place.
+
+```bash
+abc-bench compress-results PATH [PATH ...] [--jobs N] [--group-map OLD=NEW] [--dry-run] [--task-dir PATH]
+```
+
+`PATH` may be a run directory or any archive root; it is scanned for runs that
+still hold a `workspace/`. Each delta is verified before the workspace is
+deleted. Every run's task is resolved before anything is compressed, so a
+missing task fails the command up front. After that, the command stops at the
+first run it cannot compress: no new runs start, runs already in progress
+finish, and the failed run is left expanded.
+
+`--jobs N` (`-j N`) compresses up to N runs in parallel worker processes;
+`--jobs 0` uses every CPU available to the process (on a Slurm allocation, the
+CPUs it was given). The default is 1. An interrupted command can simply be
+rerun: a run is only compressed once its `workspace/` is deleted, so any run
+interrupted partway is compressed again.
+`--group-map` (repeatable)
+resolves a recorded task group under its current installed name, for example
+`--group-map truchas=truchas-old`.
 
 ## Environment Variables
 

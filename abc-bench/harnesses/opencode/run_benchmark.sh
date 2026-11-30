@@ -220,11 +220,11 @@ opencode_model = first_model.get("opencode_model", f"abc-bench-proxy/{first_mode
 #
 # The `api` value is a per-model property (provider-level with model override
 # resolved upstream). All models exposed through a single OpenCode provider
-# must agree on the API style, since one provider block wires one npm package.
+# must agree on the API style, since one provider block wires one runtime package.
 DEFAULT_API = "chat_completions"
-API_NPM = {
-    "chat_completions": "@ai-sdk/openai-compatible",
-    "responses": "@ai-sdk/openai",
+API_PACKAGE = {
+    "chat_completions": "@opencode/ai/providers/openai-compatible",
+    "responses": "@opencode/ai/providers/openai-compatible/responses",
 }
 
 models = models_config.get("models", [])
@@ -236,22 +236,24 @@ if len(api_styles) > 1:
     )
     sys.exit(1)
 api_style = next(iter(api_styles)) if api_styles else DEFAULT_API
-if api_style not in API_NPM:
+if api_style not in API_PACKAGE:
     sys.stderr.write(
         f"Error: opencode harness does not support api '{api_style}'. "
-        f"Supported: {sorted(API_NPM)}\n"
+        f"Supported: {sorted(API_PACKAGE)}\n"
     )
     sys.exit(1)
-provider_npm = API_NPM[api_style]
+provider_package = API_PACKAGE[api_style]
 # ---------------------------------------------------------------------------
 
+# Native OpenCode V2 configuration (https://opencode.ai/v2/docs/config).
 config["model"] = opencode_model
-config["small_model"] = opencode_model
-config["provider"] = {
+# The built-in title agent would otherwise pick a catalog model.
+config["agents"] = {"title": {"model": opencode_model}}
+config["providers"] = {
     "abc-bench-proxy": {
-        "npm": provider_npm,
         "name": "ABC Bench Model Proxy",
-        "options": {
+        "package": provider_package,
+        "settings": {
             "baseURL": base_url,
             "apiKey": f"{{env:{api_key_env}}}",
         },
@@ -263,15 +265,11 @@ config["provider"] = {
         },
     }
 }
-config["enabled_providers"] = ["abc-bench-proxy"]
-config["disabled_providers"] = [
-    "anthropic",
-    "openai",
-    "opencode",
-    "openrouter",
+# Only the proxy may be used; no catalog provider is reachable from the sandbox.
+config["policies"] = [
+    {"action": "provider.use", "resource": "*", "effect": "deny"},
+    {"action": "provider.use", "resource": "abc-bench-proxy", "effect": "allow"},
 ]
-config["share"] = "disabled"
-config["autoupdate"] = False
 
 with open(output_path, "w") as f:
     json.dump(config, f, indent=2)
@@ -318,25 +316,27 @@ fi
 echo "===================================" | tee -a "${OUTPUT_DIR}/harness.log"
 echo "" | tee -a "${OUTPUT_DIR}/harness.log"
 
-# Run OpenCode in non-interactive mode
-# Using 'opencode run' to execute with a prompt file
+# Run OpenCode in non-interactive mode from the workspace (the cwd; OpenCode V2
+# has no --dir). --standalone gives this run a private server instead of the
+# shared background service, and --auto approves anything not explicitly
+# denied, since nobody can answer a permission prompt.
 set +e
 if [[ -n "${TIMEOUT_SECONDS}" ]]; then
     timeout "${TIMEOUT_SECONDS}" /usr/local/bin/opencode run \
-        --dir "${WORKSPACE}" \
+        --standalone \
         --model "${OPENCODE_MODEL_ID}" \
         --file "${WORKSPACE_PROMPT_FILE}" \
         --format default \
-        --dangerously-skip-permissions \
+        --auto \
         "${OPENCODE_RUN_MESSAGE}" \
         2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
 else
     /usr/local/bin/opencode run \
-        --dir "${WORKSPACE}" \
+        --standalone \
         --model "${OPENCODE_MODEL_ID}" \
         --file "${WORKSPACE_PROMPT_FILE}" \
         --format default \
-        --dangerously-skip-permissions \
+        --auto \
         "${OPENCODE_RUN_MESSAGE}" \
         2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
 fi

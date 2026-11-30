@@ -353,12 +353,14 @@ exit 0
 ### OpenCode (CLI Agent)
 
 ```bash
-# The harness chooses which exposed model to use.
+# The harness chooses which exposed model to use. OpenCode V2 works in the
+# current directory, so cd to the workspace first.
+cd "${WORKSPACE}"
 timeout "${TIMEOUT_SECONDS}" opencode run \
-    --dir "${WORKSPACE}" \
+    --standalone \
     --model "${MODEL_ID}" \
     --file "${OUTPUT_DIR}/combined_prompt.md" \
-    --dangerously-skip-permissions \
+    --auto \
     2>&1 | tee "${OUTPUT_DIR}/harness.log"
 ```
 

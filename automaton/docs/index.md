@@ -9,7 +9,7 @@ non-agentic code against that deliverable.
 
 Automaton is **content-free**: it ships no concrete harnesses, container
 templates, or tasks. You supply those as inputs. This makes it reusable across
-projects — for example, [ABC Bench](https://github.com/hentisch-LANL/CodingAgentBenchmarks/tree/main/abc-bench)
+projects — for example, [ABC Bench](https://github.com/lanl/ABC/tree/main/abc-bench)
 uses Automaton to run benchmark agents and then verifies their deliverables.
 
 ## What it does

@@ -118,7 +118,7 @@ models = json.loads(models_json)
 #
 # Unlike the single-model opencode harness, the hybrid harness exposes multiple
 # models (planner + builder) that may legitimately use different API styles.
-# One OpenCode provider block wires exactly one npm package, so we emit one
+# One OpenCode provider block wires exactly one runtime package, so we emit one
 # provider block per distinct API style and route each model to the provider
 # matching its own style. OpenCode model IDs are namespaced by provider id
 # (e.g. "abc-bench-proxy/<model>"), so per-style providers require per-style
@@ -128,9 +128,9 @@ models = json.loads(models_json)
 # is the single source of truth for the resolved planner/builder --model ids
 # and writes them back to the shell via resolved_env_path.
 DEFAULT_API = "chat_completions"
-API_NPM = {
-    "chat_completions": "@ai-sdk/openai-compatible",
-    "responses": "@ai-sdk/openai",
+API_PACKAGE = {
+    "chat_completions": "@opencode/ai/providers/openai-compatible",
+    "responses": "@opencode/ai/providers/openai-compatible/responses",
 }
 BASE_PROVIDER_ID = "abc-bench-proxy"
 
@@ -145,10 +145,10 @@ def provider_id_for(api_style):
 
 for model in models:
     api_style = model.get("api") or DEFAULT_API
-    if api_style not in API_NPM:
+    if api_style not in API_PACKAGE:
         sys.stderr.write(
             f"Error: opencode-hybrid harness does not support api '{api_style}' "
-            f"for model '{model.get('name')}'. Supported: {sorted(API_NPM)}\n"
+            f"for model '{model.get('name')}'. Supported: {sorted(API_PACKAGE)}\n"
         )
         sys.exit(1)
     model["_api_style"] = api_style
@@ -176,9 +176,9 @@ for model in models:
     provider_id = model["_provider_id"]
     if provider_id not in providers:
         providers[provider_id] = {
-            "npm": API_NPM[model["_api_style"]],
             "name": "ABC Bench Model Proxy",
-            "options": {
+            "package": API_PACKAGE[model["_api_style"]],
+            "settings": {
                 "baseURL": base_url,
                 "apiKey": f"{{env:{api_key_env}}}",
             },
@@ -189,13 +189,17 @@ for model in models:
     }
 # ---------------------------------------------------------------------------
 
+# Native OpenCode V2 configuration (https://opencode.ai/v2/docs/config).
 config["model"] = plan_model
-config["small_model"] = plan_model
-config["provider"] = providers
-config["enabled_providers"] = sorted(providers.keys())
-config["disabled_providers"] = ["anthropic", "openai", "opencode", "openrouter"]
-config["share"] = "disabled"
-config["autoupdate"] = False
+# The built-in title agent would otherwise pick a catalog model.
+config["agents"] = {"title": {"model": plan_model}}
+config["providers"] = providers
+# Only the proxy providers may be used; no catalog provider is reachable from
+# the sandbox.
+config["policies"] = [{"action": "provider.use", "resource": "*", "effect": "deny"}] + [
+    {"action": "provider.use", "resource": provider_id, "effect": "allow"}
+    for provider_id in sorted(providers)
+]
 
 with open(output_path, "w") as f:
     json.dump(config, f, indent=2)
@@ -269,24 +273,28 @@ echo "=== OpenCode Hybrid Harness Starting ===" | tee "${OUTPUT_DIR}/harness.log
 echo "Plan model: ${PLAN_MODEL_ID}" | tee -a "${OUTPUT_DIR}/harness.log"
 echo "Build model: ${BUILD_MODEL_ID}" | tee -a "${OUTPUT_DIR}/harness.log"
 
+# OpenCode V2 runs from the workspace (the cwd; it has no --dir). --standalone
+# gives each run a private server instead of the shared background service, and
+# --auto approves anything not explicitly denied, since nobody can answer a
+# permission prompt.
 set +e
 if [[ -n "${TIMEOUT_SECONDS}" ]]; then
     timeout "${TIMEOUT_SECONDS}" /usr/local/bin/opencode run \
-        --dir "${WORKSPACE}" \
+        --standalone \
         --model "${PLAN_OPENCODE_MODEL}" \
         --file "${PLAN_PROMPT_FILE}" \
         --format default \
-        --dangerously-skip-permissions \
+        --auto \
         "Write a detailed implementation plan to PLAN.md and do not modify other files." \
         2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
     EXIT_CODE=${PIPESTATUS[0]}
 else
     /usr/local/bin/opencode run \
-        --dir "${WORKSPACE}" \
+        --standalone \
         --model "${PLAN_OPENCODE_MODEL}" \
         --file "${PLAN_PROMPT_FILE}" \
         --format default \
-        --dangerously-skip-permissions \
+        --auto \
         "Write a detailed implementation plan to PLAN.md and do not modify other files." \
         2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
     EXIT_CODE=${PIPESTATUS[0]}
@@ -318,21 +326,21 @@ if [[ ${EXIT_CODE} -eq 0 ]]; then
 
     if [[ -n "${TIMEOUT_SECONDS}" ]]; then
         timeout "${TIMEOUT_SECONDS}" /usr/local/bin/opencode run \
-            --dir "${WORKSPACE}" \
+            --standalone \
             --model "${BUILD_OPENCODE_MODEL}" \
             --file "${BUILD_PROMPT_FILE}" \
             --format default \
-            --dangerously-skip-permissions \
+            --auto \
             "Please solve the task using the attached plan file and leave the completed solution in the workspace." \
             2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
         EXIT_CODE=${PIPESTATUS[0]}
     else
         /usr/local/bin/opencode run \
-            --dir "${WORKSPACE}" \
+            --standalone \
             --model "${BUILD_OPENCODE_MODEL}" \
             --file "${BUILD_PROMPT_FILE}" \
             --format default \
-            --dangerously-skip-permissions \
+            --auto \
             "Please solve the task using the attached plan file and leave the completed solution in the workspace." \
             2>&1 | tee -a "${OUTPUT_DIR}/harness.log"
         EXIT_CODE=${PIPESTATUS[0]}

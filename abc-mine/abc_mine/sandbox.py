@@ -114,7 +114,7 @@ class AgentRun:
         return self.work_dir.joinpath(OUT_DIRNAME, *parts)
 
 
-def build_automaton_config(model: Mapping[str, str]) -> AutomatonConfig:
+def build_automaton_config(model: Mapping[str, Any]) -> AutomatonConfig:
     """Build an :class:`AutomatonConfig` from the resolved model settings.
 
     The provider/model/agent/harness graph is generated in memory rather than read
@@ -147,6 +147,9 @@ def build_automaton_config(model: Mapping[str, str]) -> AutomatonConfig:
         },
         "defaults": {},
     }
+    # Lets the model proxy price each request it records; unpriced otherwise.
+    if model.get("pricing"):
+        data["models"]["llm"]["cost"] = dict(model["pricing"])
 
     tmp = tempfile.NamedTemporaryFile(
         mode="w", suffix=".yaml", prefix="lbm-automaton-", delete=False
@@ -237,6 +240,13 @@ def run_agent(
     prompt_text: str,
     build_env_text: str | None = None,
     extra_env: Mapping[str, str] | None = None,
+    opencode_runtime_dir: Path | None = None,
+    session_id: str | None = None,
+    resume: bool = False,
+    resume_message: str | None = None,
+    timeout_seconds: int | None = None,
+    budget_exhausted_callback: Any | None = None,
+    stop_check: Any | None = None,
 ) -> AgentRun:
     """Stage assets and run one agent against ``work_dir``.
 
@@ -305,8 +315,29 @@ def run_agent(
         "LBM_OUT": str(paths["workspace"] / OUT_DIRNAME),
     }
     env.update(cfg.toolchain.rendered_env(cfg.codebase.source_mount))
+
+    # Relocate the OpenCode session store to a host-visible path (under run_dir,
+    # which is bind-mounted at the container run root) so an interrupted agent's
+    # session survives container teardown and can be saved and resumed from the
+    # host. Only set when the caller asks — default behaviour is unchanged.
+    if opencode_runtime_dir is not None:
+        host_rt = Path(opencode_runtime_dir)
+        host_rt.mkdir(parents=True, exist_ok=True)
+        rel = host_rt.relative_to(run_dir)
+        env["LBM_OPENCODE_RUNTIME_DIR"] = str(sandbox.container_run_root / rel)
+    if session_id:
+        env["LBM_OPENCODE_SESSION_ID"] = session_id
+    if resume:
+        env["LBM_RESUME"] = "1"
+        if resume_message:
+            env["LBM_RESUME_MESSAGE"] = resume_message
+
     if extra_env:
         env.update(extra_env)
+
+    effective_timeout = (
+        timeout_seconds if timeout_seconds is not None else cfg.execution.timeout_seconds
+    )
 
     sandbox.run_command(
         cfg.container.image,
@@ -332,8 +363,10 @@ def run_agent(
         models_config_file=run_dir / "models_config.yaml",
         harness_config_file=run_dir / "harness_config.yaml",
         extra_env=env,
-        timeout=cfg.execution.timeout_seconds,
+        timeout=effective_timeout,
         sandboxed=cfg.execution.sandboxed,
+        budget_exhausted_callback=budget_exhausted_callback,
+        stop_check=stop_check,
     )
 
     return AgentRun(execution=execution, work_dir=work_dir, run_dir=run_dir)
@@ -373,36 +406,16 @@ def run_command(
     )
 
 
-def read_usage(run_dir: Path) -> dict[str, Any]:
+def read_usage(run_dir: Path, pricing: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Summarize token usage from a harness's ``usage.jsonl``.
 
     Recorded per item so a sweep's cost is attributable after the fact, rather
-    than being a single opaque bill.
+    than being a single opaque bill. See :func:`abc_mine.telemetry.summarize`
+    for the fields; ``input_tokens`` totals all three input categories.
     """
-    path = Path(run_dir) / "harness_output" / "usage.jsonl"
-    if not path.is_file():
-        return {}
-    totals = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            totals["requests"] += 1
-            for key, aliases in (
-                ("input_tokens", ("input_tokens", "prompt_tokens")),
-                ("output_tokens", ("output_tokens", "completion_tokens")),
-            ):
-                for alias in aliases:
-                    value = record.get(alias)
-                    if isinstance(value, (int, float)):
-                        totals[key] += int(value)
-                        break
-    return totals
+    from . import telemetry
+
+    return telemetry.read_usage(run_dir, pricing)
 
 
 def preserve_logs(

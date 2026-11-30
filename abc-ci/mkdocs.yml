@@ -1,6 +1,8 @@
 site_name: abc-ci Documentation
 site_description: GitLab CI, archival, reporting, and trigger client for abc-bench
-# Set site_url and repo_url in your deployment if desired.
+site_url: https://lanl.github.io/ABC/abc-ci/
+repo_url: https://github.com/lanl/ABC
+repo_name: lanl/ABC
 
 theme:
   name: material
@@ -97,4 +99,4 @@ markdown_extensions:
 extra_css:
   - stylesheets/extra.css
 
-copyright: Copyright &copy; 2026 lanlbench-ci contributors
+copyright: Copyright &copy; 2026 ABC CI Contributors

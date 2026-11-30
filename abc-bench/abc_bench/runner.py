@@ -9,8 +9,9 @@ orchestrates a benchmark run on top of it:
 4. run the agent via :meth:`automaton.Sandbox.run_agent` (deliverable is left
    in the workspace),
 5. run the task's hidden verification inside the container,
-6. compute PASS/FAIL and write ``result.json``, ``metadata.json``, and
-   ``usage.json``.
+6. compute PASS/FAIL, replace the full workspace with a delta against the
+   task (the compressed result format, see :mod:`abc_bench.result_format`), and write
+   ``result.json``, ``metadata.json``, and ``usage.json``.
 """
 
 from __future__ import annotations
@@ -28,11 +29,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from automaton import Agent, BindMount, Harness, Sandbox
+from automaton import Agent, BindMount, Harness, MemoryCgroupUnavailable, Sandbox
 
 from .config import Config
 from .container import ContainerManager
 from .groups import GroupResolver
+from . import result_format
 from .task import Task
 
 
@@ -180,6 +182,8 @@ class BenchmarkResult:
         self.failure_phase = failure_phase
         self.usage_summary = usage_summary or {}
         self.model_apis = list(model_apis) if model_apis is not None else []
+        #: Memory cap and OOM-kill counts, recorded in metadata.json.
+        self.memory: dict[str, Any] = {}
         self.timestamp = datetime.now().isoformat()
 
     def to_dict(self) -> dict[str, Any]:
@@ -262,6 +266,7 @@ class BenchmarkRunner:
         harness_memory_limit_bytes: int | None = None,
         harness_memory_limit_fraction: float | None = 0.9,
         sandbox_network: bool | None = None,
+        keep_workspace: bool = False,
     ):
         self.config = config
         self.resolver = resolver
@@ -272,6 +277,7 @@ class BenchmarkRunner:
         self.harness_memory_limit_bytes = harness_memory_limit_bytes
         self.harness_memory_limit_fraction = harness_memory_limit_fraction
         self.sandbox_network = config.sandbox_network if sandbox_network is None else sandbox_network
+        self.keep_workspace = keep_workspace
 
     def _sandbox(self, host_root: Path) -> Sandbox:
         """Construct the Automaton sandbox for this run.
@@ -293,7 +299,17 @@ class BenchmarkRunner:
             container_run_root=CONTAINER_RUN_ROOT,
             container_workspace_root=CONTAINER_WORKSPACE_ROOT,
             container_base_root=CONTAINER_BASE_ROOT,
+            memory_cgroup=self.config.memory_cgroup,
         )
+
+    def _command_memory_limit(self, sandbox: Sandbox) -> int | None:
+        """Memory cap for build_env.sh and verification.
+
+        Only applied with ``memory_cgroup``: those commands were never capped
+        under the per-process ``ulimit -v``, and a total cap is what protects
+        the node from a runaway Truchas build.
+        """
+        return sandbox.memory_limit_bytes() if self.config.memory_cgroup else None
 
     def run(
         self,
@@ -363,6 +379,13 @@ class BenchmarkRunner:
         sandbox = self._sandbox(result_dir.parent)
 
         proxy_usage_summary: dict[str, Any] = {}
+        memory: dict[str, Any] = {
+            "cgroup": self.config.memory_cgroup,
+            "limit_bytes": None,
+            "build_env_oom_kills": 0,
+            "harness_oom_kills": 0,
+            "verification_oom_kills": 0,
+        }
 
         try:
             workspace_dir = result_dir / "workspace"
@@ -413,8 +436,12 @@ class BenchmarkRunner:
                         "ABC_BENCH_TASK_ENV": str(container_paths["task_env"]),
                     },
                     bind_mounts=bind_mounts,
+                    memory_limit_bytes=self._command_memory_limit(sandbox),
                     network=True,
                 )
+                memory["build_env_oom_kills"] = sandbox.last_oom_kills
+            except MemoryCgroupUnavailable:
+                raise
             except Exception as e:
                 result = BenchmarkResult(
                     task_id=task.task_id,
@@ -426,9 +453,11 @@ class BenchmarkRunner:
                     status="HARNESS_ERROR",
                     result_dir=result_dir,
                     error=str(e),
-                    failure_phase="build_env",
+                    failure_phase="memory_limit" if sandbox.last_oom_kills else "build_env",
                     model_apis=agent_model_apis,
                 )
+                memory["build_env_oom_kills"] = sandbox.last_oom_kills
+                result.memory = memory
                 ended_at = datetime.now(timezone.utc)
                 self._finalize(result, task, agent, agent_model_configs, result_dir,
                                output_mode, agent_archive_dir, timeout, started_at, ended_at)
@@ -464,6 +493,8 @@ class BenchmarkRunner:
                 sandboxed=self.sandbox_network,
             )
             proxy_usage_summary = execution.usage_summary
+            memory["limit_bytes"] = getattr(execution, "memory_limit_bytes", None)
+            memory["harness_oom_kills"] = getattr(execution, "oom_kills", 0)
 
             if execution.dry_run:
                 result = BenchmarkResult(
@@ -530,19 +561,39 @@ class BenchmarkRunner:
                     log_file=verify_log,
                     bind_mounts=bind_mounts,
                 )
+                verify_oom_kills = sandbox.last_oom_kills
+                memory["verification_oom_kills"] = verify_oom_kills
 
                 if self.clean_env:
                     self._clean_task_env(workspace_dir)
 
-                result = BenchmarkResult(
-                    task_id=task.task_id, task_group=task.group_id, task_ref=task.task_ref,
-                    agent_id=agent.agent_id, harness_id=agent.harness_id,
-                    model_names=agent.model_names, status=verify_result,
-                    result_dir=result_dir, verify_log="verify.log",
-                    failure_phase=None if verify_result == "PASS" else "verification",
-                    model_apis=agent_model_apis,
-                )
+                if verify_result == "FAIL" and verify_oom_kills:
+                    # The verifier ran out of memory, so its FAIL says nothing
+                    # about the deliverable. Inconclusive, not a task failure.
+                    result = BenchmarkResult(
+                        task_id=task.task_id, task_group=task.group_id, task_ref=task.task_ref,
+                        agent_id=agent.agent_id, harness_id=agent.harness_id,
+                        model_names=agent.model_names, status="HARNESS_ERROR",
+                        result_dir=result_dir, verify_log="verify.log",
+                        error=(
+                            f"Verification exceeded the memory cap: the kernel OOM-killed "
+                            f"{verify_oom_kills} process(es). See verify.log."
+                        ),
+                        failure_phase="memory_limit",
+                        model_apis=agent_model_apis,
+                    )
+                else:
+                    result = BenchmarkResult(
+                        task_id=task.task_id, task_group=task.group_id, task_ref=task.task_ref,
+                        agent_id=agent.agent_id, harness_id=agent.harness_id,
+                        model_names=agent.model_names, status=verify_result,
+                        result_dir=result_dir, verify_log="verify.log",
+                        failure_phase=None if verify_result == "PASS" else "verification",
+                        model_apis=agent_model_apis,
+                    )
 
+        except (result_format.WorkspaceDeltaError, MemoryCgroupUnavailable):
+            raise
         except Exception as e:
             print(f"Error during benchmark run: {e}")
             result = BenchmarkResult(
@@ -552,6 +603,7 @@ class BenchmarkRunner:
                 result_dir=result_dir, error=str(e), model_apis=agent_model_apis,
             )
 
+        result.memory = memory
         ended_at = datetime.now(timezone.utc)
         self._finalize(result, task, agent, agent_model_configs, result_dir,
                        output_mode, agent_archive_dir, timeout, started_at, ended_at,
@@ -581,6 +633,7 @@ class BenchmarkRunner:
             env_vars=env_vars,
             bind_mounts=bind_mounts,
             log_file=log_file,
+            memory_limit_bytes=self._command_memory_limit(sandbox),
             # Verification runs with the same loopback-only isolation as the
             # agent when sandbox networking is enabled.
             network=not self.sandbox_network,
@@ -599,6 +652,10 @@ class BenchmarkRunner:
         bug. Endpoint exhaustion (the proxy could not reach the upstream at all)
         stays ENDPOINT_ERROR; everything else is HARNESS_ERROR.
 
+        A harness that died after the kernel OOM-killed processes at the run's
+        memory cap is a HARNESS_ERROR (``memory_limit``): the run hit an
+        infrastructure limit, so it is retried rather than graded.
+
         A blocked provider-executed tool is explicitly NOT a benchmark FAIL: the
         agent tried to use a tool that runs on the model provider's
         infrastructure instead of inside the sandbox. That is a harness
@@ -607,6 +664,8 @@ class BenchmarkRunner:
         """
         if getattr(execution, "blocked_provider_executed_tools", None):
             return "HARNESS_ERROR", "provider_executed_tool_blocked"
+        if getattr(execution, "oom_kills", 0):
+            return "HARNESS_ERROR", "memory_limit"
         if getattr(execution, "context_length_exceeded", False):
             return "FAIL", "context_length"
         if execution.endpoint_exhausted:
@@ -662,6 +721,7 @@ class BenchmarkRunner:
     ) -> None:
         """Attach usage, write result.json/metadata.json/usage.json, print summary."""
         result.usage_summary = usage_summary or {}
+        fmt, delta_summary = self._compress_workspace(task, result_dir)
         with open(result_dir / "usage.json", "w") as f:
             json.dump(result.usage_summary, f, indent=2, sort_keys=True)
             f.write("\n")
@@ -669,12 +729,29 @@ class BenchmarkRunner:
             result=result, task=task, agent=agent, models=models, result_dir=result_dir,
             output_mode=output_mode, agent_archive_dir=agent_archive_dir,
             timeout=timeout, started_at=started_at, ended_at=ended_at,
+            result_format_version=fmt, workspace_delta=delta_summary,
         )
         result.save(result_dir / "result.json")
         with open(result_dir / "metadata.json", "w") as f:
             json.dump(metadata, f, indent=2, sort_keys=True)
             f.write("\n")
         _print_run_summary(result, started_at, ended_at)
+
+    def _compress_workspace(self, task: Task, result_dir: Path) -> tuple[str, dict[str, Any] | None]:
+        """Replace the run's full workspace with a delta against the task.
+
+        Raises :class:`~abc_bench.result_format.WorkspaceDeltaError` if the
+        delta cannot be written and verified; the run then has no result.
+        """
+        if self.keep_workspace or not (result_dir / result_format.WORKSPACE_DIR_NAME).is_dir():
+            return result_format.RESULT_FORMAT_EXPANDED, None
+        manifest = result_format.compress_workspace(result_dir, task.workspace_dir, task_ref=task.task_ref)
+        print(
+            "Stored workspace as a delta against the task: "
+            f"{len(manifest['added'])} added, {len(manifest['modified'])} modified, "
+            f"{len(manifest['deleted'])} deleted ({manifest['archive_bytes']} bytes)"
+        )
+        return result_format.RESULT_FORMAT_COMPRESSED, result_format.summary(manifest)
 
     # -- result directory -----------------------------------------------------
 
@@ -795,11 +872,14 @@ class BenchmarkRunner:
         timeout: int | None,
         started_at: datetime,
         ended_at: datetime,
+        result_format_version: str = result_format.RESULT_FORMAT_EXPANDED,
+        workspace_delta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Build self-contained metadata for a single benchmark result."""
         elapsed_seconds = (ended_at - started_at).total_seconds()
-        return {
+        metadata = {
             "schema_version": 2,
+            "result_format": result_format_version,
             "output_mode": output_mode,
             "result_dir": str(result_dir),
             "task": task.task_id,
@@ -848,11 +928,16 @@ class BenchmarkRunner:
                 "result": "result.json",
                 "metadata": "metadata.json",
                 "usage": "usage.json",
-                "workspace": "workspace/",
+                **result_format.metadata_files(result_format_version),
                 "harness_output": "harness_output/",
                 "verify_log": result.verify_log,
             },
         }
+        if workspace_delta is not None:
+            metadata["workspace_delta"] = workspace_delta
+        if result.memory:
+            metadata["memory"] = result.memory
+        return metadata
 
     def _host_metadata(self) -> dict[str, Any]:
         uname = platform.uname()

@@ -111,8 +111,8 @@ The runner orchestrates benchmark execution:
 ### Installation
 
 ```bash
-git clone <monorepo-url> CodingAgentBenchmarks
-cd CodingAgentBenchmarks/abc-bench
+git clone https://github.com/lanl/ABC.git
+cd ABC/abc-bench
 pip install -e ../automaton
 pip install -e .
 ```

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from .. import parallel, prompts as prompts_mod, repo as repo_mod, sandbox as sandbox_mod
+from .. import telemetry as telemetry_mod
 from ..config import MineConfig
 from ..manifest import ATTEMPTS_NAME, exhausted_items, record_attempt
 from ..prompts import PromptPack
@@ -201,7 +202,11 @@ def _compose_prompt(
 
 
 def _finalize(
-    cfg: MineConfig, commit: repo_mod.Commit, raw: dict[str, Any], run: sandbox_mod.AgentRun
+    cfg: MineConfig,
+    commit: repo_mod.Commit,
+    raw: dict[str, Any],
+    run: sandbox_mod.AgentRun,
+    usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate the agent's verdict and attach the deterministic score.
 
@@ -255,7 +260,7 @@ def _finalize(
         "rationale": str(raw.get("rationale", "")),
         "confidence": confidence,
         "screened_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "usage": sandbox_mod.read_usage(run.run_dir),
+        "usage": usage if usage is not None else sandbox_mod.read_usage(run.run_dir),
     }
 
 
@@ -306,6 +311,7 @@ def make_worker(
                     cfg, pack, commit, truncated=truncated, touched=touched
                 )
 
+                agent_started = time.monotonic()
                 run = sandbox_mod.run_agent(
                     cfg,
                     sandbox=sandbox,
@@ -315,9 +321,21 @@ def make_worker(
                     run_dir=run_dir,
                     prompt_text=prompt,
                 )
+                agent_seconds = time.monotonic() - agent_started
 
             if run.dry_run:
                 return parallel.ItemResult(item_id=commit.short, status="dry_run")
+
+            # Kept for every item, success or not: spend is spend.
+            usage, _ = telemetry_mod.record_run(
+                cfg.screen_dir, commit.short, run.run_dir,
+                keep=cfg.execution.keep_telemetry,
+                pricing=model.get("pricing"),
+                agent_seconds=agent_seconds,
+                label_prefix="attempt",
+                meta={"stage": "screen", "item": commit.short, "sha": commit.sha,
+                      "ok": run.ok, "model_id": model.get("model", "")},
+            )
 
             verdict_file = run.out_path(VERDICT_FILENAME)
             failure: str | None = None
@@ -355,12 +373,13 @@ def make_worker(
                     detail=failure,
                     model_id=model.get("model", ""),
                     sha=commit.sha,
+                    usage=telemetry_mod.compact(usage),
                 )
                 return parallel.ItemResult(
                     item_id=commit.short, status="failed", detail=failure
                 )
 
-            summary = _finalize(cfg, commit, raw, run)
+            summary = _finalize(cfg, commit, raw, run, usage)
 
             # Write the durable artifact atomically. Resume keys on this file's
             # existence, so a torn write would be indistinguishable from a
@@ -466,11 +485,13 @@ def summarize(cfg: MineConfig) -> dict[str, Any]:
         for tag in s.get("task_type", []) or ["(untagged)"]:
             by_type[tag] = by_type.get(tag, 0) + 1
 
-    usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
-    for s in summaries:
-        for key, value in (s.get("usage") or {}).items():
-            if key in usage and isinstance(value, (int, float)):
-                usage[key] += int(value)
+    # Every attempt's spend (failures and retries included) where telemetry
+    # was kept; the summaries' own usage otherwise.
+    spend = telemetry_mod.stage_usage(
+        cfg.screen_dir,
+        {str(s.get("sha", ""))[: repo_mod.SHORT_SHA_LEN]: s.get("usage") for s in summaries},
+    )
+    usage = spend["usage"]
 
     return {
         "screened": len(summaries),
@@ -480,4 +501,5 @@ def summarize(cfg: MineConfig) -> dict[str, Any]:
         "score_mean": round(sum(scores) / len(scores), 1) if scores else 0.0,
         "by_task_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
         "usage": usage,
+        "usage_source": spend["source"],
     }

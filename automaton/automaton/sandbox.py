@@ -26,10 +26,12 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
+import uuid
 import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .agent import Agent
 from .harness import Harness
@@ -50,6 +52,28 @@ DEFAULT_SANDBOX_PROXY_PORT = 18080
 DEFAULT_PROXY_API_KEY_ENV = "AUTOMATON_MODEL_PROXY_API_KEY"
 DEFAULT_PROXY_API_KEY_VALUE = "automaton-proxy"
 DEFAULT_PROXY_PROVIDER_ID = "automaton-proxy"
+
+#: Unit-name prefix for the transient systemd scopes that hold memory-capped
+#: commands when ``memory_cgroup`` is enabled.
+MEMORY_SCOPE_PREFIX = "automaton-mem"
+
+# Runs inside the memory-capped scope. The command runs as a child (not exec)
+# so this shell survives an OOM kill and can report the scope's oom_kill count.
+# The child raises its own oom_score_adj (allowed unprivileged, and inherited
+# by every descendant) so the kernel always picks a command process, never this
+# reporter.
+_MEMORY_SCOPE_WRAPPER = (
+    'events="$1"; shift; '
+    'cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); '
+    'bash -c \'echo 500 > /proc/self/oom_score_adj; exec "$@"\' automaton-oom-child "$@"; '
+    'rc=$?; '
+    'grep -E "^oom_kill " "$cg/memory.events" > "$events"; '
+    'exit $rc'
+)
+
+
+class MemoryCgroupUnavailable(RuntimeError):
+    """``memory_cgroup`` was requested but a memory-capped scope cannot be created."""
 
 
 @dataclass(frozen=True)
@@ -131,6 +155,20 @@ class ExecutionResult:
     log_file: Path | None = None
     blocked_provider_executed_tools: list[str] = field(default_factory=list)
     dry_run: bool = False
+    budget_exhausted: bool = False
+    #: True if the run was stopped by the caller's ``stop_check`` (opt-in).
+    interrupted: bool = False
+    #: Processes the kernel OOM-killed inside the memory-capped scope (only
+    #: counted when ``memory_cgroup`` is enabled).
+    oom_kills: int = 0
+    #: Memory cap applied to the harness, in bytes, if any.
+    memory_limit_bytes: int | None = None
+
+
+#: Seconds between ``stop_check`` polls while an interruptible agent runs.
+STOP_POLL_SECONDS = 2.0
+#: Grace between SIGTERM and SIGKILL when stopping an interrupted agent.
+STOP_KILL_GRACE_SECONDS = 20.0
 
 
 class Sandbox:
@@ -168,6 +206,16 @@ class Sandbox:
         none, which blocks them: such tools run on the provider's infrastructure
         instead of in the sandbox, so the sandbox network namespace cannot
         confine them and their use leaves no trace in the harness transcript.
+    memory_cgroup : bool, optional
+        If True, enforce memory caps with a cgroup instead of ``ulimit -v``:
+        each capped command runs in its own transient ``systemd-run --user
+        --scope`` with ``MemoryMax``, so the cap bounds the command's *total*
+        memory (all of its processes together) and the kernel OOM-kills inside
+        the scope instead of exhausting the node. OOM kills are counted and
+        reported (``ExecutionResult.oom_kills``, :attr:`last_oom_kills`).
+        Requires a user systemd manager with the memory controller delegated;
+        raises :class:`MemoryCgroupUnavailable` otherwise. Default False keeps
+        the per-process ``ulimit -v`` cap.
     """
 
     def __init__(
@@ -185,10 +233,12 @@ class Sandbox:
         container_workspace_root: Path = DEFAULT_CONTAINER_WORKSPACE_ROOT,
         container_base_root: Path = Path("/automaton/base"),
         allowed_provider_executed_tools: frozenset[str] | set[str] | None = None,
+        memory_cgroup: bool = False,
     ):
         self.host_root = (Path(host_root) if host_root else Path.cwd()).resolve()
         self.dry_run = dry_run
         self.stream_output = stream_output
+        self._last_run_interrupted = False
         self.harness_memory_limit_bytes = harness_memory_limit_bytes
         self.harness_memory_limit_fraction = harness_memory_limit_fraction
         self.proxy_api_key_env = proxy_api_key_env
@@ -201,6 +251,9 @@ class Sandbox:
         self.allowed_provider_executed_tools = frozenset(
             str(name).strip().lower() for name in (allowed_provider_executed_tools or ())
         )
+        self.memory_cgroup = memory_cgroup
+        #: OOM kills inside the scope of the most recent memory-capped command.
+        self.last_oom_kills = 0
 
     # -- static helper: the model-proxy contract the harness must speak -------
 
@@ -346,8 +399,15 @@ class Sandbox:
         extra_env: dict[str, str] | None = None,
         timeout: int | None = None,
         sandboxed: bool = True,
+        budget_exhausted_callback: "Callable[[str], None] | None" = None,
+        stop_check: "Callable[[], bool] | None" = None,
     ) -> ExecutionResult:
         """Run an autonomous agent inside the sandbox.
+
+        ``stop_check`` (opt-in) is polled while the agent runs; once it returns
+        True the agent's whole process tree is terminated and the result is
+        reported as unsuccessful with ``interrupted=True``. With the default
+        ``None`` behaviour is unchanged.
 
         The caller is responsible for staging the workspace, prompt, harness
         assets, and sandbox helper script into ``run_dir`` before calling.
@@ -409,6 +469,7 @@ class Sandbox:
             request_deadline_seconds=MODEL_PROXY_REQUEST_DEADLINE_SECONDS,
             usage_records_file=usage_records_file,
             allowed_provider_executed_tools=self.allowed_provider_executed_tools,
+            budget_exhausted_callback=budget_exhausted_callback,
         ) as proxy:
             proxy.stream_errors = self.stream_output
             with open(models_config_file, "w") as f:
@@ -446,6 +507,7 @@ class Sandbox:
                 return ExecutionResult(success=True, workspace=workspace, dry_run=True, log_file=harness_log)
 
             memory_limit_bytes = self._harness_memory_limit_bytes()
+            self._last_run_interrupted = False
             try:
                 if sandboxed:
                     sock = proxy.sandbox_socket()
@@ -456,10 +518,12 @@ class Sandbox:
                         helper_script=run_dir / "sandbox_helper.py",
                         memory_limit_bytes=memory_limit_bytes,
                         failure_log=harness_log,
+                        stop_check=stop_check,
                     )
                 else:
                     result = self._run_logged(
-                        harness_cmd, harness_log, cwd=self.host_root, memory_limit_bytes=memory_limit_bytes
+                        harness_cmd, harness_log, cwd=self.host_root, memory_limit_bytes=memory_limit_bytes,
+                        stop_check=stop_check,
                     )
                     returncode = result.returncode
                     if returncode != 0:
@@ -484,6 +548,10 @@ class Sandbox:
                     usage_summary=aggregate_usage(usage_records),
                     log_file=harness_log,
                     blocked_provider_executed_tools=proxy.blocked_provider_executed_tools,
+                    budget_exhausted=proxy.budget_exhausted,
+                    interrupted=self._last_run_interrupted,
+                    oom_kills=self.last_oom_kills,
+                    memory_limit_bytes=memory_limit_bytes,
                 )
 
             if not harness_log.exists():
@@ -500,6 +568,9 @@ class Sandbox:
                 # Recorded even on success: an agent may retry without the tool
                 # and still exit 0, but the attempt must remain visible.
                 blocked_provider_executed_tools=proxy.blocked_provider_executed_tools,
+                budget_exhausted=proxy.budget_exhausted,
+                oom_kills=self.last_oom_kills,
+                memory_limit_bytes=memory_limit_bytes,
             )
 
     # -- sandboxed single command (unshare --net + fd-passed proxy) -----------
@@ -517,6 +588,7 @@ class Sandbox:
         memory_limit_bytes: int | None,
         failure_log: Path,
         allow_failure: bool = False,
+        stop_check: "Callable[[], bool] | None" = None,
     ) -> int:
         sandbox_env = {
             "AUTOMATON_PROXY_FD": str(sock.fileno()),
@@ -537,10 +609,15 @@ class Sandbox:
             "python",
             str(helper_script),
         ]
-        if memory_limit_bytes is not None:
-            launch_cmd = self._with_memory_limit(launch_cmd, memory_limit_bytes)
         sandbox_log = log_file.parent / f"{log_file.stem}.sandbox.log"
-        result = self._run_logged(launch_cmd, sandbox_log, cwd=self.host_root, pass_fds=[sock.fileno()])
+        result = self._run_logged(
+            launch_cmd,
+            sandbox_log,
+            cwd=self.host_root,
+            memory_limit_bytes=memory_limit_bytes,
+            pass_fds=[sock.fileno()],
+            stop_check=stop_check,
+        )
         if result.returncode != 0 and not allow_failure:
             raise CommandRunFailed(
                 result.returncode,
@@ -570,9 +647,7 @@ class Sandbox:
             "automaton-net-isolate",
             *command,
         ]
-        if memory_limit_bytes is not None:
-            launch_cmd = self._with_memory_limit(launch_cmd, memory_limit_bytes)
-        result = self._run_logged(launch_cmd, log_file, cwd=self.host_root)
+        result = self._run_logged(launch_cmd, log_file, cwd=self.host_root, memory_limit_bytes=memory_limit_bytes)
         return result.returncode
 
     # -- process execution ----------------------------------------------------
@@ -584,10 +659,63 @@ class Sandbox:
         cwd: Path | None = None,
         memory_limit_bytes: int | None = None,
         pass_fds: tuple[int, ...] = (),
+        stop_check: "Callable[[], bool] | None" = None,
     ) -> subprocess.CompletedProcess:
-        """Run a command, writing combined stdout/stderr to log and terminal."""
-        if memory_limit_bytes is not None:
-            cmd = self._with_memory_limit(cmd, memory_limit_bytes)
+        """Run a command, writing combined stdout/stderr to log and terminal.
+
+        With ``stop_check``, the command runs in its own session and a watcher
+        thread polls the predicate; once it returns True the whole process group
+        gets SIGTERM, then SIGKILL after a grace, and ``_last_run_interrupted``
+        is set.
+        """
+        self.last_oom_kills = 0
+        if memory_limit_bytes is None or not self.memory_cgroup:
+            if memory_limit_bytes is not None:
+                cmd = self._with_memory_limit(cmd, memory_limit_bytes)
+            return self._run_logged_plain(cmd, log_file, cwd, memory_limit_bytes, pass_fds, stop_check)
+
+        self._ensure_memory_cgroup()
+        unit = f"{MEMORY_SCOPE_PREFIX}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        fd, events_name = tempfile.mkstemp(prefix=f"{unit}-", suffix=".events")
+        os.close(fd)
+        events_file = Path(events_name)
+        try:
+            scoped = self._with_memory_scope(cmd, memory_limit_bytes, unit, events_file)
+            result = self._run_logged_plain(scoped, log_file, cwd, memory_limit_bytes, pass_fds, stop_check)
+            self.last_oom_kills = self._read_oom_kills(events_file)
+            if self.last_oom_kills and log_file is not None:
+                message = (
+                    f"\n=== Automaton memory cap exceeded ===\nThe kernel killed {self.last_oom_kills} "
+                    f"process(es) at the {self._format_bytes(memory_limit_bytes)} memory cap.\n"
+                )
+                with open(log_file, "a") as f:
+                    f.write(message)
+                if self.stream_output:
+                    sys.stdout.write(message)
+                    sys.stdout.flush()
+            return result
+        finally:
+            # Kill anything the command left running in its scope (e.g. a
+            # backgrounded build); harmless if the scope is already gone.
+            subprocess.run(
+                ["systemctl", "--user", "stop", f"{unit}.scope"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            events_file.unlink(missing_ok=True)
+
+    def _run_logged_plain(
+        self,
+        cmd: list[str],
+        log_file: Path | None,
+        cwd: Path | None,
+        memory_limit_bytes: int | None,
+        pass_fds: tuple[int, ...],
+        stop_check: "Callable[[], bool] | None",
+    ) -> subprocess.CompletedProcess:
+        if stop_check is not None:
+            return self._run_logged_interruptible(cmd, log_file, cwd, pass_fds, stop_check)
 
         if log_file is None:
             result = subprocess.run(cmd, cwd=cwd, text=True, pass_fds=pass_fds)
@@ -596,7 +724,8 @@ class Sandbox:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         with open(log_file, "w") as f:
             if memory_limit_bytes is not None:
-                limit_message = f"Automaton harness memory cap: {self._format_bytes(memory_limit_bytes)}\n"
+                kind = "cgroup, all processes together" if self.memory_cgroup else "ulimit -v, per process"
+                limit_message = f"Automaton harness memory cap: {self._format_bytes(memory_limit_bytes)} ({kind})\n"
                 f.write(limit_message)
                 f.flush()
                 if self.stream_output:
@@ -622,7 +751,82 @@ class Sandbox:
 
         return subprocess.CompletedProcess(cmd, returncode)
 
+    def _run_logged_interruptible(
+        self,
+        cmd: list[str],
+        log_file: Path | None,
+        cwd: Path | None,
+        pass_fds: tuple[int, ...],
+        stop_check: "Callable[[], bool]",
+    ) -> subprocess.CompletedProcess:
+        import threading
+
+        log = None
+        if log_file is not None:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            log = open(log_file, "w")
+        try:
+            process = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdout=subprocess.PIPE if log is not None else None,
+                stderr=subprocess.STDOUT if log is not None else None,
+                text=True,
+                bufsize=1,
+                pass_fds=pass_fds,
+                start_new_session=True,
+            )
+            done = threading.Event()
+
+            def _signal_group(sig: int) -> None:
+                try:
+                    os.killpg(process.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+            def _watch() -> None:
+                while not done.wait(STOP_POLL_SECONDS):
+                    try:
+                        stop = bool(stop_check())
+                    except Exception:
+                        stop = False
+                    if not stop:
+                        continue
+                    self._last_run_interrupted = True
+                    _signal_group(signal.SIGTERM)
+                    if not done.wait(STOP_KILL_GRACE_SECONDS):
+                        _signal_group(signal.SIGKILL)
+                    return
+
+            watcher = threading.Thread(target=_watch, name="automaton-stop-watch", daemon=True)
+            watcher.start()
+            try:
+                if log is not None:
+                    assert process.stdout is not None
+                    for line in process.stdout:
+                        log.write(line)
+                        log.flush()
+                        if self.stream_output:
+                            sys.stdout.write(line)
+                            sys.stdout.flush()
+                returncode = process.wait()
+            finally:
+                done.set()
+                watcher.join(timeout=STOP_KILL_GRACE_SECONDS + STOP_POLL_SECONDS + 5)
+        finally:
+            if log is not None:
+                log.close()
+        return subprocess.CompletedProcess(cmd, returncode)
+
     # -- memory limits --------------------------------------------------------
+
+    def memory_limit_bytes(self) -> int | None:
+        """The memory cap this sandbox applies to the harness, in bytes, if any.
+
+        Callers can pass it to :meth:`run_command` to cap setup and
+        verification commands the same way.
+        """
+        return self._harness_memory_limit_bytes()
 
     def _harness_memory_limit_bytes(self) -> int | None:
         if self.harness_memory_limit_bytes is not None:
@@ -716,6 +920,58 @@ class Sandbox:
                     return int(parts[1]) * 1024
         return None
 
+    _memory_cgroup_checked = False
+
+    def _ensure_memory_cgroup(self) -> None:
+        """Fail loudly unless a memory-capped user scope can actually be created."""
+        if Sandbox._memory_cgroup_checked:
+            return
+        probe_bytes = 64 * 1024 * 1024
+        try:
+            probe = subprocess.run(
+                [
+                    "systemd-run", "--user", "--scope", "--quiet",
+                    f"--property=MemoryMax={probe_bytes}",
+                    "--",
+                    "bash", "-c", "cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise MemoryCgroupUnavailable(f"memory_cgroup: cannot run systemd-run --user --scope: {exc}") from exc
+        if probe.returncode != 0 or probe.stdout.strip() != str(probe_bytes):
+            raise MemoryCgroupUnavailable(
+                "memory_cgroup: a user systemd scope with an enforced MemoryMax is not available "
+                f"(exit {probe.returncode}, memory.max={probe.stdout.strip() or '?'}): {probe.stderr.strip()}"
+            )
+        Sandbox._memory_cgroup_checked = True
+
+    def _with_memory_scope(
+        self, cmd: list[str], memory_limit_bytes: int, unit: str, events_file: Path
+    ) -> list[str]:
+        return [
+            "systemd-run", "--user", "--scope", "--quiet",
+            f"--unit={unit}",
+            f"--property=MemoryMax={memory_limit_bytes}",
+            "--property=MemorySwapMax=0",
+            "--",
+            "bash", "-c", _MEMORY_SCOPE_WRAPPER, "automaton-memory-scope", str(events_file),
+            *cmd,
+        ]
+
+    @staticmethod
+    def _read_oom_kills(events_file: Path) -> int:
+        try:
+            text = events_file.read_text().split()
+        except OSError:
+            return 0
+        if len(text) == 2 and text[0] == "oom_kill" and text[1].isdigit():
+            return int(text[1])
+        return 0
+
     def _with_memory_limit(self, cmd: list[str], memory_limit_bytes: int) -> list[str]:
         memory_limit_kib = max(1, memory_limit_bytes // 1024)
         return [
@@ -740,7 +996,11 @@ class Sandbox:
             signal_name = self._signal_name(returncode - 128)
             reason = f"Command exited after signal {signal_name}."
 
-        if returncode in {-signal.SIGKILL, 128 + signal.SIGKILL}:
+        if self.last_oom_kills:
+            reason += (
+                f" The memory cap was exceeded: the kernel OOM-killed {self.last_oom_kills} process(es)."
+            )
+        elif returncode in {-signal.SIGKILL, 128 + signal.SIGKILL}:
             reason += " This is commonly caused by an OOM killer or external scheduler cancellation."
 
         if log_file.exists():

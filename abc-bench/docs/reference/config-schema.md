@@ -104,10 +104,10 @@ vocabulary of valid values and the mapping to a concrete agent wiring.
 
 For the `opencode` and `opencode-hybrid` harnesses:
 
-| `api` value | OpenCode provider npm | API style |
-|-------------|-----------------------|-----------|
-| `chat_completions` (default) | `@ai-sdk/openai-compatible` | Chat completions |
-| `responses` | `@ai-sdk/openai` | OpenAI responses API |
+| `api` value | OpenCode provider package | API style |
+|-------------|---------------------------|-----------|
+| `chat_completions` (default) | `@opencode/ai/providers/openai-compatible` | Chat completions |
+| `responses` | `@opencode/ai/providers/openai-compatible/responses` | OpenAI responses API |
 
 For the `codex` harness, `api` maps to the Codex provider's `wire_api`:
 
@@ -353,6 +353,7 @@ defaults:
   results_dir: <string>     # Relative to repo root or absolute path
   timeout_seconds: <int>    # Optional explicit benchmark timeout
   sandbox_network: <bool>   # Loopback-only sandbox for harness + verification
+  memory_cgroup: <bool>     # Cap each run's total memory with a cgroup (default: false)
   allowed_provider_executed_tools: <list[str]>   # Default: none allowed
 ```
 
@@ -361,7 +362,25 @@ defaults:
 | `results_dir` | No | string | `"results"` | Directory for benchmark results |
 | `timeout_seconds` | No | integer | none | Optional benchmark timeout in seconds |
 | `sandbox_network` | No | boolean | `true` | Run harness and verification in a loopback-only network namespace |
+| `memory_cgroup` | No | boolean | `false` | Cap memory with a cgroup instead of a per-process `ulimit -v` (see below) |
 | `allowed_provider_executed_tools` | No | list of strings | `[]` (none) | Provider-executed tool types the model proxy may forward |
+
+### `memory_cgroup`
+
+The harness memory cap (90% of available memory by default, or
+`--harness-memory-limit`) is normally a per-process `ulimit -v`: every process
+the agent starts gets its own allowance, so a parallel build can still exhaust
+the node. With `memory_cgroup: true`, `build_env.sh`, the harness, and the
+verifier each run in their own transient systemd user scope
+(`systemd-run --user --scope`) with `MemoryMax` set to the cap, which bounds the
+*total* memory of all their processes. Exceeding it OOM-kills processes inside
+that scope only; the run is recorded as `HARNESS_ERROR` with
+`failure_phase: "memory_limit"` (see [Understanding Results](../user-guide/results.md)).
+Anything a command leaves running in its scope is stopped when it finishes.
+
+Requires a user systemd manager with the memory controller delegated.
+If it is enabled but unavailable, the run fails with an
+error rather than running without a cap.
 
 ### `allowed_provider_executed_tools`
 

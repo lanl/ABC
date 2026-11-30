@@ -1,4 +1,4 @@
-# CodingAgentBenchmarks
+# ABC: Agent Benchmarking with Charliecloud
 A "monorepo" presenting several tools to assist in the development of coding agent benchmarks and their sandboxed execution on HPC platforms (e.g., in userspace). 
 
 The authors emphasize that the primary motivation of this open-source release is to accelerate internal development (e.g., by not having to treat the code as potentially sensitive); that is to say that this repository is not necessarily intended as a public facing utility, and this code is released publicly primarily in compliance with regulations mandating that we do so. That being said, we are of course happy to see interest in this work and can potentially offer support if you run into issues.
@@ -105,6 +105,9 @@ python -m pytest abc-ci/tests
 
 Some integration paths require external tools or allocations. Passing the unit
 tests alone does not demonstrate a working container or cluster deployment.
+Rendered documentation for all four components is published at
+<https://lanl.github.io/ABC/>.
+
 Each component has its own `docs/` and `mkdocs.yml`; install its documentation
 dependencies and build from that component directory. ABC CI's benchmark-report
 renderer in `site/` is source code, not a generated documentation directory.

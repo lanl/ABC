@@ -5,8 +5,8 @@ Run your first benchmark end to end.
 ## 1. Install
 
 ```bash
-git clone https://github.com/example/CodingAgentBenchmarks.git
-cd CodingAgentBenchmarks/abc-bench
+git clone https://github.com/lanl/ABC.git
+cd ABC/abc-bench
 pip install -e ../automaton
 pip install -e ".[dev]"
 ```

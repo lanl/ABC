@@ -4,12 +4,17 @@ RUN apt-get update && apt-get install -y \
     libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
+# Pinned: the harness's run flags and config follow this version's CLI, and an
+# unpinned install silently changes the agent being benchmarked. Bump
+# deliberately and re-test the harness when moving to a newer release.
+ARG OPENCODE_VERSION=2.2.7
+
 # STOP-GAP: opencode.ai/install currently redirects to an internal personal
 # machine, so we pull the installer from the anomalyco fork instead. Revert to
 # https://opencode.ai/install once the upstream redirect is fixed.
-RUN /bin/bash -lc "curl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/refs/heads/dev/install | HOME=/opt/opencode bash -s -- --no-modify-path" \
+RUN /bin/bash -lc "curl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/refs/heads/dev/install | HOME=/opt/opencode bash -s -- --no-modify-path --version ${OPENCODE_VERSION}" \
     && ln -s /opt/opencode/.opencode/bin/opencode /usr/local/bin/opencode
 
-RUN /bin/bash -lc "which opencode && opencode --version"
+RUN /bin/bash -lc "which opencode && opencode --version | grep -qx 'opencode v${OPENCODE_VERSION}' && opencode --version"
 
 WORKDIR /workspace
