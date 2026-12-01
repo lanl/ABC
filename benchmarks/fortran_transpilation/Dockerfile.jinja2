@@ -1,0 +1,22 @@
+FROM {{ parent_image }}
+
+# Install Rust toolchain, fparser for Fortran parsing, and gfortran
+RUN apt-get update && apt-get install -y \
+    python3-pip \
+    gfortran \
+    libblas-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install fparser==0.0.6
+
+# Install Rust via rustup
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+ENV PATH="/root/.cargo/bin:${PATH}"
+ENV RUSTUP_HOME=/root/.rustup
+ENV CARGO_HOME=/root/.cargo
+ENV RUSTUP_TOOLCHAIN=stable
+RUN ln -sf /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc /usr/local/bin/rustc \
+    && ln -sf /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo /usr/local/bin/cargo
+RUN /bin/bash -lc "source /root/.cargo/env && rustc --version && cargo --version"
+
+WORKDIR /workspace

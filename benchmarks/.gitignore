@@ -1,0 +1,19 @@
+# Expand outputs (fully materialized, abc-runner-loadable group trees).
+expanded/
+# Archive outputs.
+dist/
+*.sqfs
+*.tar.gz
+
+# Mining run outputs and heavy source checkouts (see truchas/mine.yaml).
+data/
+truchas-src/
+
+# Python build/caches.
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+
+# Charliecloud built images (recipes are tracked; built images are not).
+containers/

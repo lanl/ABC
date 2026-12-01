@@ -1,0 +1,153 @@
+# Truchas benchmark mining — the abc-mine run configuration that produced the
+# `truchas` task group in this directory (run id truchas-v1).
+#
+# This file plus mine_prompts/ is the entire Truchas-specific surface. All logic
+# lives in abc-mine; nothing here is code. It is kept for provenance and so the
+# mining run can be reproduced or extended; it is NOT used by expand.sh.
+#
+# The model is NOT configured here. It comes from the environment:
+#   LLM_BASE_URL  LLM_MODEL  LLM_API  LLM_API_KEY
+# e.g. LLM_BASE_URL=https://your-endpoint/v1  LLM_MODEL=your-model-id
+#
+# Paths below are relative to THIS FILE's directory. truchas-src/, containers/
+# and data/ are large local inputs/outputs and are gitignored (see the
+# benchmarks README for how to recreate them).
+
+run:
+  # Bump this for each distinct sweep. A run id namespaces every output, and
+  # starting a new one is the clean way to change the rubric, prompts, or model
+  # without mixing incomparable results into an existing run.
+  id: truchas-v1
+  data_root: data
+
+codebase:
+  name: Truchas
+  # A full-history checkout of gitlab.com/truchas/truchas (1633 commits on
+  # master). Recreate it with
+  #   git clone https://gitlab.com/truchas/truchas.git truchas-src
+  # or, for exactly the history the tasks were mined from,
+  #   git clone truchas.bundle truchas-src
+  repo: ./truchas-src
+  source_mount: /workspace/truchas
+  group_id: truchas
+  group_description: >-
+    Benchmarks mined from the git history of Truchas, a 3-D multiphysics
+    simulation code for metal casting and welding.
+
+container:
+  # Charliecloud SquashFS built from the recipe in ./truchas_container/
+  # (Ubuntu 22.04, GCC 11, OpenMPI, and the pinned TPL stack at
+  # /opt/truchas-tpl). See ./VERSIONS.md for the exact provenance pins.
+  image: ./containers/truchas-dev.sqfs
+  writable: true
+
+toolchain:
+  targeted_test_seconds: 2.4
+  full_build_seconds: 8.6
+  # These helper scripts are baked into the image at /opt/truchas-tools (and are
+  # on PATH). Absolute paths are used deliberately: the emitted verifiers run
+  # under abc-runner at grading time, where the task's code tree is bind-mounted
+  # onto /workspace and any /workspace/tools the image had is hidden. An absolute
+  # /opt path resolves in both environments.
+  configure: /opt/truchas-tools/configure-truchas.sh Release
+  build: /opt/truchas-tools/build-truchas.sh
+  test: /opt/truchas-tools/test-truchas.sh
+  test_one: /opt/truchas-tools/test-truchas.sh -R '{selector}'
+
+  # Scratch paths OUTSIDE /workspace, for the reason above: anything the image
+  # places under /workspace is hidden by the grading-time bind mount.
+  build_dir: /tmp/truchas-build
+  install_dir: /tmp/truchas-install
+
+  env:
+    TRUCHAS_SOURCE_DIR: "{source}"
+    TRUCHAS_BUILD_DIR: "{build}"
+    TRUCHAS_INSTALL_DIR: "{install}"
+    TRUCHAS_TPL_DIR: /opt/truchas-tpl
+
+  # A ctest regex known to match real tests at HEAD, so preflight can prove that
+  # targeted test selection actually works. A selector matching nothing would be
+  # worse than an error: verifiers built on it would pass vacuously.
+  preflight_selector: vfrad
+
+  # full_build_seconds / targeted_test_seconds above were measured by
+  # `abc-mine preflight --write-config`; re-measure rather than hand-editing.
+
+selection:
+  # The full sweep: every usable commit of the 1633 in history.
+  #
+  # For a validation slice first (strongly recommended before a full run), use:
+  #   mode: sample
+  #   count: 20
+  # which spreads ~20 commits across the whole history rather than clustering on
+  # recent work.
+  mode: all
+
+  # Merges are excluded because a merge's "change" is rarely a coherent authored
+  # task and its first-parent diff misrepresents what happened. This drops 314 of
+  # the 1633 commits.
+  exclude_merges: true
+
+  # Mechanical pre-filters, both disabled: size is not a reason to reject a
+  # commit here. At 40 files / 4000 lines they dropped 112 commits (83 and 29
+  # respectively), which is why the selection grows from 1206 to 1318. The
+  # already-screened 1203 are skipped on their summary files, so re-running
+  # costs only the newly admitted commits.
+  max_files_changed: null
+  max_diff_lines: null
+
+prompts:
+  # Per-codebase context: see mine_prompts/slots/. Every slot is optional and renders
+  # as a section that vanishes entirely when unset.
+  pack: ./mine_prompts
+
+execution:
+  # 'local' forks worker processes on one node and needs no MPI. Switch to 'mpi'
+  # (with the [mpi] extra and an srun launcher) for multi-node fan-out.
+  parallel: local
+  workers: 8
+
+  # Two attempts per commit, then the commit is skipped rather than retried on
+  # every resume — one pathological commit must not consume a sweep's budget.
+  max_attempts: 2
+
+  # Per-agent wall clock. Screening a commit is mostly reading, so an hour
+  # suffices for nearly all of them; the 8 that timed out at 3600s were heavy
+  # enough to need more, and a resume spends their last attempt either way.
+  timeout_seconds: 14400
+
+  # Node-local scratch. Must NOT be Lustre: worktrees and build trees create many
+  # small files, the access pattern shared filesystems handle worst.
+  scratch_dir: /var/tmp
+
+  # Keep transcripts for failures only: enough to diagnose, without retaining
+  # gigabytes of logs across ~1200 successful screens.
+  keep_logs: failed
+
+rank:
+  # Too many viable candidates (1011) to rank in one context, so rank them by
+  # INTERLEAVING: split them at random into `groups` halves, rank each half with
+  # its own single-context agent, then merge one pick per half per round. This
+  # assumes two random halves of ~500 are equally strong -- a group's k-th pick
+  # is taken as equivalent to the other's k-th pick. Nothing compares candidates
+  # across halves.
+  method: interleaving
+  # Rank EVERY candidate (no shortlist). Each half's agent must return an exact
+  # ordering of all of its ~505 candidates or the half is rejected. The build
+  # stage then builds down the merged order; how far it gets is decided per job
+  # (build --limit N), not here.
+  output: full
+  interleaving:
+    groups: 2
+    seed: 0
+
+  # Per-group prompt budget, in the units of the endpoint's count_tokens. Size it
+  # to your model's context window, leaving headroom for the agent's tool
+  # definitions, work, and output; some endpoints' token counters under-report
+  # what the model actually receives, so measure before relying on it. For this
+  # run each half measured ~400k counted tokens against a 1M-token model.
+  max_prompt_tokens: 550000
+
+# The default six-axis rubric is used unchanged. To re-weight, see
+# abc-mine's docs/guide/rubric.md — but note that re-weighting mid-run is refused,
+# because commits scored under different weights are not comparable.

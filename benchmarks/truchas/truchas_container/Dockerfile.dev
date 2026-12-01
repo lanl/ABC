@@ -1,0 +1,149 @@
+# ubuntu:22.04 OCI index: sha256:0e0a0fc6d18feda9db1590da249ac93e8d5abfea8f4c3c0c849ce512b5ef8982
+# ch-image 0.44 cannot parse OCI digest syntax. build-dev-image.sh verifies and
+# pre-pulls this exact base before parsing the readable tag below.
+FROM ubuntu:22.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TRUCHAS_TPL_REF=794c2fef7182b065315ec770492c440fc28e048b
+ARG COMPATIBLE_TRUCHAS_REF=b90a6df5591568b43cb7bf00b434c7b556a5558d
+ARG BUILD_JOBS=8
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+LABEL org.opencontainers.image.title="Truchas development environment" \
+      org.opencontainers.image.source="https://gitlab.com/truchas/truchas" \
+      org.truchas.compatible-ref="${COMPATIBLE_TRUCHAS_REF}" \
+      org.truchas.tpl-ref="${TRUCHAS_TPL_REF}"
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      autoconf automake binutils bison build-essential \
+      ca-certificates ccache cmake curl file flex \
+      g++-11 gcc-11 gdb gfortran-11 git \
+      less libblas-dev libcurl4-openssl-dev liblapack-dev libopenmpi-dev libtool \
+       ltrace make ninja-build openmpi-bin patch perl pkg-config \
+       python3 python3-h5py python3-numpy python3-pip python3-venv \
+       ripgrep rsync strace valgrind vim-tiny wget zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# fVTKHDF 0.6.0 (bundled by TPL v26) requires:
+#  - CMake >= 3.28 (its CMakeLists.txt declares `cmake_minimum_required(3.28..3.30)`)
+#  - fypp on PATH (its configure does `find_program(FYPP_EXECUTABLE fypp)` and
+#    hard-fails if missing).
+# Ubuntu 22.04's apt ships CMake 3.22, so install the upstream binary release and
+# fypp via pip. (Matches Truchas CI, which downloads CMake 3.30.x and builds/in-
+# stalls fypp alongside python-cmake-buildsystem.)
+ARG CMAKE_VERSION=3.30.5
+RUN set -eux; \
+    curl -fsSL "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" \
+      -o /tmp/cmake.tar.gz \
+    && mkdir -p /opt/cmake \
+    && tar xzf /tmp/cmake.tar.gz --strip-components=1 -C /opt/cmake \
+    && rm -f /tmp/cmake.tar.gz \
+    && /opt/cmake/bin/cmake --version \
+    && python3 -m pip install --no-cache-dir fypp PyYAML
+
+ENV PATH=/opt/cmake/bin:$PATH
+
+ENV CC=gcc-11 \
+    CXX=g++-11 \
+    FC=gfortran-11 \
+    OMPI_CC=gcc-11 \
+    OMPI_CXX=g++-11 \
+    OMPI_FC=gfortran-11
+
+RUN mkdir -p /opt/src /opt/build /opt/truchas-tpl \
+             /workspace/truchas /workspace/build \
+             /workspace/install /workspace/ccache /workspace/tools
+
+# Bake the configure/build/test/run helper scripts into the image at a stable
+# path OUTSIDE /workspace. In the dev workflow this recipe dir is bind-mounted at
+# /workspace/tools, but under abc-runner the task's workspace/ is bind-mounted
+# ONTO /workspace, which hides anything the image placed under /workspace
+# (including /workspace/tools). Installing the scripts at /opt/truchas-tools and
+# exposing them on PATH makes them survive that overlay, so a shipped task's
+# verify_solution.sh can drive a real Truchas build/test without any
+# pipeline-specific staging. The scripts are self-contained and read their
+# source/build/install dirs from TRUCHAS_* env vars (see below for defaults).
+COPY configure-truchas.sh build-truchas.sh test-truchas.sh run-truchas.sh \
+     /opt/truchas-tools/
+RUN chmod +x /opt/truchas-tools/*.sh \
+ && ln -s /opt/truchas-tools/configure-truchas.sh /usr/local/bin/configure-truchas.sh \
+ && ln -s /opt/truchas-tools/build-truchas.sh     /usr/local/bin/build-truchas.sh \
+ && ln -s /opt/truchas-tools/test-truchas.sh      /usr/local/bin/test-truchas.sh \
+ && ln -s /opt/truchas-tools/run-truchas.sh       /usr/local/bin/run-truchas.sh
+
+WORKDIR /opt/src
+
+RUN git clone https://gitlab.com/truchas/truchas-tpl.git truchas-tpl \
+ && cd truchas-tpl \
+ && git checkout --detach "${TRUCHAS_TPL_REF}" \
+ && test "$(git rev-parse HEAD)" = "${TRUCHAS_TPL_REF}"
+
+# fVTKHDF fix (matches Truchas CI's fvtkhdf-prefix.patch): the fvtkhdf external
+# project in this pinned TPL (794c2fef7182) does NOT forward CMAKE_PREFIX_PATH to
+# its nested configure, so find_package(HDF5) cannot see the HDF5 the superbuild
+# just installed into CMAKE_INSTALL_PREFIX, and fvtkhdf's configure step fails.
+# Inject the missing arg ahead of USE_MPI_F08, then assert it landed so a future
+# TPL bump that already carries the fix (or renames the file) fails loudly here
+# instead of silently at the fvtkhdf configure step.
+RUN cd /opt/src/truchas-tpl \
+ && sed -i 's|^\([[:space:]]*\)-D USE_MPI_F08:BOOL=NO|\1-D CMAKE_PREFIX_PATH:PATH=${CMAKE_PREFIX_PATH}\n\1-D USE_MPI_F08:BOOL=NO|' \
+      cmake/fvtkhdf_project.cmake \
+ && grep -q 'CMAKE_PREFIX_PATH:PATH=${CMAKE_PREFIX_PATH}' cmake/fvtkhdf_project.cmake
+
+# The superbuild installs each dependency while building its default target.
+RUN cmake -S /opt/src/truchas-tpl -B /opt/build/truchas-tpl -G Ninja \
+      -C /opt/src/truchas-tpl/config/linux-gcc.cmake \
+      -D CMAKE_INSTALL_PREFIX=/opt/truchas-tpl \
+      -D CMAKE_C_COMPILER=gcc-11 \
+      -D CMAKE_CXX_COMPILER=g++-11 \
+      -D CMAKE_Fortran_COMPILER=gfortran-11 \
+      -D MPI_C_COMPILER=mpicc \
+      -D MPI_CXX_COMPILER=mpicxx \
+      -D MPI_Fortran_COMPILER=mpifort \
+      -D SEARCH_FOR_HDF5=OFF \
+      -D SEARCH_FOR_NETCDF=OFF \
+      -D BUILD_MUMPS=ON \
+      -D BUILD_PORTAGE=OFF \
+ && { cmake --build /opt/build/truchas-tpl --parallel "${BUILD_JOBS}" || { \
+        find /opt/build/truchas-tpl -path '*-stamp/*.log' -type f \
+          -print -exec sh -c 'printf "\n"; cat "$1"' _ {} \;; \
+        exit 1; \
+      }; }
+
+RUN printf '%s\n' /opt/truchas-tpl/lib /opt/truchas-tpl/lib64 \
+      > /etc/ld.so.conf.d/truchas-tpl.conf \
+ && ldconfig
+
+ENV TRUCHAS_TPL_DIR=/opt/truchas-tpl \
+    CMAKE_PREFIX_PATH=/opt/truchas-tpl \
+    CCACHE_DIR=/workspace/ccache \
+    CCACHE_BASEDIR=/workspace/truchas \
+    CCACHE_COMPILERCHECK=content \
+    CMAKE_GENERATOR=Ninja
+
+# These are bind targets; the image contains no Truchas checkout or executable.
+WORKDIR /workspace/truchas
+
+# ch-run preserves the caller's PATH, so expose the pinned CMake in a standard
+# location that precedes /usr/bin even when the image ENV is not applied.
+RUN ln -s /opt/cmake/bin/cmake /opt/cmake/bin/ctest /opt/cmake/bin/cpack \
+          /opt/cmake/bin/ccmake /usr/local/bin/
+
+# OpenCode agent runtime (used by abc-mine, which runs `opencode` inside this
+# image for its agent stages when mining tasks).
+#
+# The installer is pulled from the upstream opencode repository (same source as
+# abc-runner/containers/harnesses/opencode.Dockerfile.jinja2).
+RUN /bin/bash -lc "curl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/refs/heads/dev/install | HOME=/opt/opencode bash -s -- --no-modify-path" \
+ && ln -s /opt/opencode/.opencode/bin/opencode /usr/local/bin/opencode \
+ && /bin/bash -lc "which opencode && opencode --version"
+
+RUN gcc-11 --version \
+ && gfortran-11 --version \
+ && cmake --version \
+ && ninja --version \
+ && mpicc --showme \
+ && mpifort --showme \
+ && python3 -c 'import h5py, numpy; print(h5py.version.info); print(numpy.__version__)'

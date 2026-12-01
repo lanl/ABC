@@ -1,0 +1,183 @@
+# Truchas task-group container template for abc-runner.
+#
+# This is a faithful port of truchas_container/Dockerfile.dev, adapted to
+# abc-runner's layered container model: instead of `FROM ubuntu:22.04`, it layers
+# the Truchas dev environment on top of `{{ parent_image }}` (the abc-runner
+# harness image), exactly like the other task-group templates (smoke_test,
+# fortran_transpilation).
+#
+# The main adaptation from Dockerfile.dev: abc-runner renders this
+# template into an empty build context (just the Dockerfile), so the four
+# configure/build/test/run helper scripts that Dockerfile.dev pulls in via
+# `COPY` are instead written inline (base64-encoded) below. Their contents are
+# byte-for-byte identical to truchas_container/{configure,build,test,run}-truchas.sh.
+#
+# Keep this file in sync with truchas_container/Dockerfile.dev in this same
+# repository (benchmarks/truchas/truchas_container/Dockerfile.dev).
+FROM {{ parent_image }}
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TRUCHAS_TPL_REF=794c2fef7182b065315ec770492c440fc28e048b
+ARG COMPATIBLE_TRUCHAS_REF=b90a6df5591568b43cb7bf00b434c7b556a5558d
+ARG BUILD_JOBS=8
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+LABEL org.opencontainers.image.title="Truchas development environment" \
+      org.opencontainers.image.source="https://gitlab.com/truchas/truchas" \
+      org.truchas.compatible-ref="${COMPATIBLE_TRUCHAS_REF}" \
+      org.truchas.tpl-ref="${TRUCHAS_TPL_REF}"
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      autoconf automake binutils bison build-essential \
+      ca-certificates ccache cmake curl file flex \
+      g++-11 gcc-11 gdb gfortran-11 git \
+      less libblas-dev libcurl4-openssl-dev liblapack-dev libopenmpi-dev libtool \
+       ltrace make ninja-build openmpi-bin patch perl pkg-config \
+       python3 python3-h5py python3-numpy \
+       ripgrep rsync strace valgrind vim-tiny wget zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# fVTKHDF 0.6.0 (bundled by TPL v26) requires:
+#  - CMake >= 3.28 (its CMakeLists.txt declares `cmake_minimum_required(3.28..3.30)`)
+#  - fypp on PATH (its configure does `find_program(FYPP_EXECUTABLE fypp)` and
+#    hard-fails if missing).
+# Ubuntu 22.04's apt ships CMake 3.22, so install the upstream binary release and
+# fypp via pip. (Matches Truchas CI, which downloads CMake 3.30.x and builds/in-
+# stalls fypp alongside python-cmake-buildsystem.)
+#
+# Under abc-runner the base image prepends conda's python to PATH, so `python3`
+# resolves to /opt/conda's interpreter rather than the system one. The dev image
+# supplied h5py/numpy via apt (system python); here we install them (plus fypp
+# and PyYAML) with pip into that conda python so `python3 -c 'import h5py, numpy'`
+# and any Truchas post-processing see them on the default PATH.
+#
+# System python3 with apt h5py/numpy is installed as well (as in Dockerfile.dev):
+# the truchas tasks were mined and validated in the Dockerfile.dev image, and
+# some of their build_env.sh/verify_solution.sh scripts call /usr/bin/python3
+# explicitly (e.g. as Truchas's PYTHON_EXECUTABLE). numpy is held below 2.x in
+# conda for the same reason: the validation image had numpy 1.21.
+ARG CMAKE_VERSION=3.30.5
+RUN set -eux; \
+    curl -fsSL "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" \
+      -o /tmp/cmake.tar.gz \
+    && mkdir -p /opt/cmake \
+    && tar xzf /tmp/cmake.tar.gz --strip-components=1 -C /opt/cmake \
+    && rm -f /tmp/cmake.tar.gz \
+    && /opt/cmake/bin/cmake --version \
+    && python3 -m pip install --no-cache-dir fypp PyYAML h5py 'numpy<2'
+
+ENV PATH=/opt/cmake/bin:$PATH
+
+ENV CC=gcc-11 \
+    CXX=g++-11 \
+    FC=gfortran-11 \
+    OMPI_CC=gcc-11 \
+    OMPI_CXX=g++-11 \
+    OMPI_FC=gfortran-11
+
+RUN mkdir -p /opt/src /opt/build /opt/truchas-tpl \
+             /workspace/truchas /workspace/build \
+             /workspace/install /workspace/ccache /workspace/tools
+
+# Bake the configure/build/test/run helper scripts into the image at a stable
+# path OUTSIDE /workspace. In the dev workflow this recipe dir is bind-mounted at
+# /workspace/tools, but under abc-runner the task's workspace/ is bind-mounted
+# ONTO /workspace, which hides anything the image placed under /workspace
+# (including /workspace/tools). Installing the scripts at /opt/truchas-tools and
+# exposing them on PATH makes them survive that overlay, so a shipped task's
+# verify_solution.sh can drive a real Truchas build/test without any
+# pipeline-specific staging. The scripts are self-contained and read their
+# source/build/install dirs from TRUCHAS_* env vars (see below for defaults).
+#
+# Under abc-runner the Dockerfile is rendered into an empty build context, so the
+# scripts (COPY'd in Dockerfile.dev) are instead written inline here. ch-image
+# 0.44's Dockerfile parser does not support BuildKit heredocs, so each script is
+# base64-encoded and decoded in place via a plain RUN. The decoded bytes are
+# identical to truchas_container/{configure,build,test,run}-truchas.sh verbatim.
+RUN mkdir -p /opt/truchas-tools
+
+RUN echo IyEvdXNyL2Jpbi9lbnYgYmFzaApzZXQgLWV1byBwaXBlZmFpbAoKdXNhZ2UoKSB7CiAgICBlY2hvICJ1c2FnZTogJDAgW0RlYnVnfFJlbGVhc2V8UmVsV2l0aERlYkluZm98TWluU2l6ZVJlbF0iID4mMgogICAgZXhpdCAyCn0KCigoICQjIDw9IDEgKSkgfHwgdXNhZ2UKYnVpbGRfdHlwZT0kezE6LURlYnVnfQpjYXNlICRidWlsZF90eXBlIGluCiAgICBEZWJ1Z3xSZWxlYXNlfFJlbFdpdGhEZWJJbmZvfE1pblNpemVSZWwpIDs7CiAgICAqKSB1c2FnZSA7Owplc2FjCgojIERlZmF1bHRzIGxpdmUgT1VUU0lERSAvd29ya3NwYWNlOiB1bmRlciBhYmMtcnVubmVyIHRoZSB0YXNrIHdvcmtzcGFjZS8gaXMKIyBiaW5kLW1vdW50ZWQgb250byAvd29ya3NwYWNlLCBoaWRpbmcgdGhlIGltYWdlJ3MgL3dvcmtzcGFjZS9idWlsZCBhbmQKIyAvd29ya3NwYWNlL2luc3RhbGwuIFRoZSBkZXYgd29ya2Zsb3cgb3ZlcnJpZGVzIHRoZXNlIHZpYSBUUlVDSEFTXyogZW52IHZhcnMKIyAob3IgYmluZC1tb3VudHMgYXQgL3dvcmtzcGFjZS9idWlsZCksIHNvIGtlZXBpbmcgL3RtcCBkZWZhdWx0cyBoZXJlIGlzIHNhZmUKIyBmb3IgYm90aCBwYXRocy4Kc291cmNlX2Rpcj0ke1RSVUNIQVNfU09VUkNFX0RJUjotL3dvcmtzcGFjZS90cnVjaGFzfQpidWlsZF9kaXI9JHtUUlVDSEFTX0JVSUxEX0RJUjotL3RtcC90cnVjaGFzLWJ1aWxkfQppbnN0YWxsX2Rpcj0ke1RSVUNIQVNfSU5TVEFMTF9ESVI6LS90bXAvdHJ1Y2hhcy1pbnN0YWxsfQp0cGxfZGlyPSR7VFJVQ0hBU19UUExfRElSOi0vb3B0L3RydWNoYXMtdHBsfQpjb25maWc9JHNvdXJjZV9kaXIvY29uZmlnL2xpbnV4LWdjYy5jbWFrZQoKW1sgLWYgJHNvdXJjZV9kaXIvQ01ha2VMaXN0cy50eHQgXV0gfHwgeyBlY2hvICJub3QgYSBUcnVjaGFzIGNoZWNrb3V0OiAkc291cmNlX2RpciIgPiYyOyBleGl0IDE7IH0KW1sgLWYgJGNvbmZpZyBdXSB8fCB7IGVjaG8gIm1pc3NpbmcgY29tcGlsZXIgY29uZmlnOiAkY29uZmlnIiA+JjI7IGV4aXQgMTsgfQpbWyAtZCAkdHBsX2RpciBdXSB8fCB7IGVjaG8gIlRQTCBwcmVmaXggbm90IGZvdW5kOiAkdHBsX2RpciIgPiYyOyBleGl0IDE7IH0KbWtkaXIgLXAgIiRidWlsZF9kaXIiICIkaW5zdGFsbF9kaXIiCgpjbWFrZSAtUyAiJHNvdXJjZV9kaXIiIC1CICIkYnVpbGRfZGlyIiAtRyBOaW5qYSBcCiAgICAtQyAiJGNvbmZpZyIgXAogICAgLUQgQ01BS0VfQlVJTERfVFlQRT0iJGJ1aWxkX3R5cGUiIFwKICAgIC1EIENNQUtFX0lOU1RBTExfUFJFRklYPSIkaW5zdGFsbF9kaXIiIFwKICAgIC1EIENNQUtFX1BSRUZJWF9QQVRIPSIkdHBsX2RpciIgXAogICAgLUQgVFJVQ0hBU19UUExfRElSPSIkdHBsX2RpciIgXAogICAgLUQgQ01BS0VfQ19DT01QSUxFUj1nY2MtMTEgXAogICAgLUQgQ01BS0VfQ1hYX0NPTVBJTEVSPWcrKy0xMSBcCiAgICAtRCBDTUFLRV9Gb3J0cmFuX0NPTVBJTEVSPWdmb3J0cmFuLTExIFwKICAgIC1EIENNQUtFX0NfQ09NUElMRVJfTEFVTkNIRVI9Y2NhY2hlIFwKICAgIC1EIENNQUtFX0NYWF9DT01QSUxFUl9MQVVOQ0hFUj1jY2FjaGUgXAogICAgLUQgQ01BS0VfRm9ydHJhbl9DT01QSUxFUl9MQVVOQ0hFUj1jY2FjaGUgXAogICAgLUQgQkxBX1ZFTkRPUj1HZW5lcmljIFwKICAgIC1EIFVTRV9NVU1QUz1PRkYgXAogICAgLUQgVVNFX1BPUlRBR0U9T0ZGIFwKICAgIC1EIENNQUtFX0VYUE9SVF9DT01QSUxFX0NPTU1BTkRTPU9OCg== \
+      | base64 -d > /opt/truchas-tools/configure-truchas.sh
+
+RUN echo IyEvdXNyL2Jpbi9lbnYgYmFzaApzZXQgLWV1byBwaXBlZmFpbAoKYnVpbGRfZGlyPSR7VFJVQ0hBU19CVUlMRF9ESVI6LS90bXAvdHJ1Y2hhcy1idWlsZH0Kam9icz0ke0JVSUxEX0pPQlM6LSQoZ2V0Y29uZiBfTlBST0NFU1NPUlNfT05MTil9CltbIC1mICRidWlsZF9kaXIvQ01ha2VDYWNoZS50eHQgXV0gfHwgewogICAgZWNobyAiY29uZmlndXJlIHRoZSBidWlsZCBmaXJzdDogJGJ1aWxkX2RpciIgPiYyCiAgICBleGl0IDEKfQpjbWFrZSAtLWJ1aWxkICIkYnVpbGRfZGlyIiAtLXBhcmFsbGVsICIkam9icyIgIiRAIgpjY2FjaGUgLS1zaG93LXN0YXRzCg== \
+      | base64 -d > /opt/truchas-tools/build-truchas.sh
+
+RUN echo IyEvdXNyL2Jpbi9lbnYgYmFzaApzZXQgLWV1byBwaXBlZmFpbAoKYnVpbGRfZGlyPSR7VFJVQ0hBU19CVUlMRF9ESVI6LS90bXAvdHJ1Y2hhcy1idWlsZH0Kam9icz0ke1RFU1RfSk9CUzotJChnZXRjb25mIF9OUFJPQ0VTU09SU19PTkxOKX0KW1sgLWYgJGJ1aWxkX2Rpci9DVGVzdFRlc3RmaWxlLmNtYWtlIF1dIHx8IHsKICAgIGVjaG8gImNvbmZpZ3VyZWQgdGVzdCB0cmVlIG5vdCBmb3VuZDogJGJ1aWxkX2RpciIgPiYyCiAgICBleGl0IDEKfQpjdGVzdCAtLXRlc3QtZGlyICIkYnVpbGRfZGlyIiAtLW91dHB1dC1vbi1mYWlsdXJlIC0tcGFyYWxsZWwgIiRqb2JzIiAiJEAiCg== \
+      | base64 -d > /opt/truchas-tools/test-truchas.sh
+
+RUN echo IyEvdXNyL2Jpbi9lbnYgYmFzaApzZXQgLWV1byBwaXBlZmFpbAoKdXNhZ2UoKSB7CiAgICBlY2hvICJ1c2FnZTogJDAgSU1BR0UgQlVJTERfUk9PVCBJTlBVVC5pbnAgW1RSVUNIQVNfQVJHLi4uXSIgPiYyCiAgICBleGl0IDIKfQoKKCggJCMgPj0gMyApKSB8fCB1c2FnZQppbWFnZT0kMQpidWlsZF9yb290PSQyCmlucHV0PSQzCnNoaWZ0IDMKCmV4cG9ydCBDSF9JTUFHRV9TVE9SQUdFPSR7Q0hfSU1BR0VfU1RPUkFHRTotL3Zhci90bXAvJHtVU0VSOj9VU0VSIGlzIG5vdCBzZXR9LnRydWNoYXMtY2h9CgpbWyAkaW5wdXQgPT0gKi5pbnAgXV0gfHwgeyBlY2hvICJpbnB1dCBtdXN0IGVuZCBpbiAuaW5wOiAkaW5wdXQiID4mMjsgZXhpdCAyOyB9CltbIC1mICRpbnB1dCBdXSB8fCB7IGVjaG8gImlucHV0IG5vdCBmb3VuZDogJGlucHV0IiA+JjI7IGV4aXQgMTsgfQpbWyAtZCAkYnVpbGRfcm9vdCBdXSB8fCB7IGVjaG8gImJ1aWxkIHJvb3Qgbm90IGZvdW5kOiAkYnVpbGRfcm9vdCIgPiYyOyBleGl0IDE7IH0KYnVpbGRfcm9vdD0kKGNkICIkYnVpbGRfcm9vdCIgJiYgcHdkKQpjYXNlX2Rpcj0kKGNkICIkKGRpcm5hbWUgIiRpbnB1dCIpIiAmJiBwd2QpCmlucHV0X25hbWU9JChiYXNlbmFtZSAiJGlucHV0IikKW1sgLWUgJGltYWdlIF1dICYmIGltYWdlPSQocmVhbHBhdGggIiRpbWFnZSIpCgpiaW5hcnk9JGJ1aWxkX3Jvb3QvdHJ1Y2hhcy9zcmMvdHJ1Y2hhcy90LWxpbnV4Lng4Nl82NC5nbnUKaWYgW1sgISAteCAkYmluYXJ5IF1dOyB0aGVuCiAgICBzaG9wdCAtcyBudWxsZ2xvYgogICAgY2FuZGlkYXRlcz0oIiRidWlsZF9yb290Ii90cnVjaGFzL3NyYy90cnVjaGFzL3QtKikKICAgIGV4ZWN1dGFibGVzPSgpCiAgICBmb3IgY2FuZGlkYXRlIGluICIke2NhbmRpZGF0ZXNbQF19IjsgZG8KICAgICAgICBbWyAtZiAkY2FuZGlkYXRlICYmIC14ICRjYW5kaWRhdGUgXV0gJiYgZXhlY3V0YWJsZXMrPSgiJGNhbmRpZGF0ZSIpCiAgICBkb25lCiAgICAoKCAkeyNleGVjdXRhYmxlc1tAXX0gPT0gMSApKSB8fCB7CiAgICAgICAgZWNobyAiZXhwZWN0ZWQgb25lIFRydWNoYXMgZXhlY3V0YWJsZSB1bmRlciAkYnVpbGRfcm9vdC90cnVjaGFzL3NyYy90cnVjaGFzIiA+JjIKICAgICAgICBleGl0IDEKICAgIH0KICAgIGJpbmFyeT0ke2V4ZWN1dGFibGVzWzBdfQpmaQpjb250YWluZXJfYmluYXJ5PS93b3Jrc3BhY2UvYnVpbGQvdHJ1Y2hhcy9zcmMvdHJ1Y2hhcy8kKGJhc2VuYW1lICIkYmluYXJ5IikKCmV4ZWMgY2gtcnVuIFwKICAgIC0tYmluZCAiJGJ1aWxkX3Jvb3Q6L3dvcmtzcGFjZS9idWlsZCIgXAogICAgLS1iaW5kICIkY2FzZV9kaXI6L3dvcmtzcGFjZS9jYXNlIiBcCiAgICAtLWNkIC93b3Jrc3BhY2UvY2FzZSBcCiAgICAtLXdyaXRlLWZha2UgXAogICAgIiRpbWFnZSIgLS0gIiRjb250YWluZXJfYmluYXJ5IiAiJGlucHV0X25hbWUiICIkQCIK \
+      | base64 -d > /opt/truchas-tools/run-truchas.sh
+
+RUN chmod +x /opt/truchas-tools/*.sh \
+ && ln -s /opt/truchas-tools/configure-truchas.sh /usr/local/bin/configure-truchas.sh \
+ && ln -s /opt/truchas-tools/build-truchas.sh     /usr/local/bin/build-truchas.sh \
+ && ln -s /opt/truchas-tools/test-truchas.sh      /usr/local/bin/test-truchas.sh \
+ && ln -s /opt/truchas-tools/run-truchas.sh       /usr/local/bin/run-truchas.sh
+
+WORKDIR /opt/src
+
+RUN git clone https://gitlab.com/truchas/truchas-tpl.git truchas-tpl \
+ && cd truchas-tpl \
+ && git checkout --detach "${TRUCHAS_TPL_REF}" \
+ && test "$(git rev-parse HEAD)" = "${TRUCHAS_TPL_REF}"
+
+# fVTKHDF fix (matches Truchas CI's fvtkhdf-prefix.patch): the fvtkhdf external
+# project in this pinned TPL (794c2fef7182) does NOT forward CMAKE_PREFIX_PATH to
+# its nested configure, so find_package(HDF5) cannot see the HDF5 the superbuild
+# just installed into CMAKE_INSTALL_PREFIX, and fvtkhdf's configure step fails.
+# Inject the missing arg ahead of USE_MPI_F08, then assert it landed so a future
+# TPL bump that already carries the fix (or renames the file) fails loudly here
+# instead of silently at the fvtkhdf configure step.
+RUN cd /opt/src/truchas-tpl \
+ && sed -i 's|^\([[:space:]]*\)-D USE_MPI_F08:BOOL=NO|\1-D CMAKE_PREFIX_PATH:PATH=${CMAKE_PREFIX_PATH}\n\1-D USE_MPI_F08:BOOL=NO|' \
+      cmake/fvtkhdf_project.cmake \
+ && grep -q 'CMAKE_PREFIX_PATH:PATH=${CMAKE_PREFIX_PATH}' cmake/fvtkhdf_project.cmake
+
+# The superbuild installs each dependency while building its default target.
+RUN cmake -S /opt/src/truchas-tpl -B /opt/build/truchas-tpl -G Ninja \
+      -C /opt/src/truchas-tpl/config/linux-gcc.cmake \
+      -D CMAKE_INSTALL_PREFIX=/opt/truchas-tpl \
+      -D CMAKE_C_COMPILER=gcc-11 \
+      -D CMAKE_CXX_COMPILER=g++-11 \
+      -D CMAKE_Fortran_COMPILER=gfortran-11 \
+      -D MPI_C_COMPILER=mpicc \
+      -D MPI_CXX_COMPILER=mpicxx \
+      -D MPI_Fortran_COMPILER=mpifort \
+      -D SEARCH_FOR_HDF5=OFF \
+      -D SEARCH_FOR_NETCDF=OFF \
+      -D BUILD_MUMPS=ON \
+      -D BUILD_PORTAGE=OFF \
+ && { cmake --build /opt/build/truchas-tpl --parallel "${BUILD_JOBS}" || { \
+        find /opt/build/truchas-tpl -path '*-stamp/*.log' -type f \
+          -print -exec sh -c 'printf "\n"; cat "$1"' _ {} \;; \
+        exit 1; \
+      }; }
+
+RUN printf '%s\n' /opt/truchas-tpl/lib /opt/truchas-tpl/lib64 \
+      > /etc/ld.so.conf.d/truchas-tpl.conf \
+ && ldconfig
+
+ENV TRUCHAS_TPL_DIR=/opt/truchas-tpl \
+    CMAKE_PREFIX_PATH=/opt/truchas-tpl \
+    CCACHE_DIR=/workspace/ccache \
+    CCACHE_BASEDIR=/workspace/truchas \
+    CCACHE_COMPILERCHECK=content \
+    CMAKE_GENERATOR=Ninja
+
+# These are bind targets; the image contains no Truchas checkout or executable.
+WORKDIR /workspace/truchas
+
+# ch-run preserves the caller's PATH, so expose the pinned CMake in a standard
+# location that precedes /usr/bin even when the image ENV is not applied.
+RUN ln -s /opt/cmake/bin/cmake /opt/cmake/bin/ctest /opt/cmake/bin/cpack \
+          /opt/cmake/bin/ccmake /usr/local/bin/
+
+RUN gcc-11 --version \
+ && gfortran-11 --version \
+ && cmake --version \
+ && ninja --version \
+ && mpicc --showme \
+ && mpifort --showme \
+ && python3 -c 'import h5py, numpy; print(h5py.version.info); print(numpy.__version__)'

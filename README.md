@@ -13,8 +13,8 @@ This code was primarily developed by Henry Tischler (hentisch@lanl.gov), who is 
 > [!NOTE]
 > All following text, aside from the final copyright notices, is LLM generated.
 
-This repository contains four cooperating tools as ordinary source directories,
-not Git submodules:
+This repository contains four cooperating tools and a set of benchmarks as
+ordinary source directories, not Git submodules:
 
 | Directory | Purpose | Python import / command |
 | --- | --- | --- |
@@ -22,6 +22,7 @@ not Git submodules:
 | [`abc-runner/`](abc-runner/README.md) | Task discovery, container preparation, benchmark execution, and verification | `abc_runner` / `abc-runner` |
 | [`abc-ci/`](abc-ci/README.md) | GitLab launch tooling, CI orchestration, and static result reporting | `abc_ci_launcher` / `abc-ci` |
 | [`abc-mine/`](abc-mine/README.md) | Mine a repository's history, screen and rank candidate changes, and build benchmark tasks | `abc_mine` / `abc-mine` |
+| [`benchmarks/`](benchmarks/README.md) | Benchmark task groups (`fortran_transpilation`, `truchas`) and the scripts that expand them into installable archives | `abc-runner install` |
 
 Automaton is content-independent: callers supply harnesses, container templates,
 and tasks. ABC Runner supplies those inputs and verifies the resulting agent

@@ -1,0 +1,4 @@
+# The full Truchas git history, shipped as a self-contained bundle, is the
+# deterministic source that `truchas/expand.sh` cuts each task workspace from.
+# It is large binary content and is tracked with git-LFS.
+truchas/truchas.bundle filter=lfs diff=lfs merge=lfs -text
